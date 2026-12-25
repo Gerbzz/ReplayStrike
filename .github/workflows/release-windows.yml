@@ -49,10 +49,6 @@ jobs:
         with:
           workspaces: 'src-tauri -> target'
 
-      - name: Run Rust unit tests
-        shell: pwsh
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-
       - name: Fetch FFmpeg and whisper.cpp runtime sidecars
         shell: pwsh
         run: |
@@ -67,6 +63,10 @@ jobs:
               throw "Missing required bundled sidecar: $req"
             }
           }
+
+      - name: Run Rust unit tests
+        shell: pwsh
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri Windows x64 release
         shell: pwsh
