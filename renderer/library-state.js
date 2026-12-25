@@ -22,6 +22,30 @@ const LibraryState = {
     return Math.min(max, Math.max(min, Math.round(num)));
   },
 
+  clampPaneWidths(sidebar, inspector, viewportWidth, mode = 'studio', minCenter = 390) {
+    let side = this.clampSize(sidebar, 184, 340, 228);
+    let insp = this.clampSize(inspector, 296, 460, 344);
+    const vw = Number(viewportWidth);
+    if (!Number.isFinite(vw) || vw <= 0 || mode === 'browser') {
+      return { sidebar: side, inspector: insp };
+    }
+    if (mode === 'theater') {
+      const maxInsp = Math.max(280, Math.min(460, vw - minCenter - 5));
+      return { sidebar: side, inspector: Math.min(insp, maxInsp) };
+    }
+    const maxCombined = Math.max(456, vw - minCenter - 10);
+    if (side + insp > maxCombined) {
+      let overflow = side + insp - maxCombined;
+      const reduceInsp = Math.min(overflow, Math.max(0, insp - 280));
+      insp -= reduceInsp;
+      overflow -= reduceInsp;
+      if (overflow > 0) {
+        side = Math.max(176, side - overflow);
+      }
+    }
+    return { sidebar: side, inspector: insp };
+  },
+
   fmtTimecode(seconds, precise = false) {
     const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
     const totalWhole = precise ? Math.floor(safe) : Math.round(safe);

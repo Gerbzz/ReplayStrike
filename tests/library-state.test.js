@@ -93,3 +93,16 @@ test('syntheticWaveform is deterministic and boosts hype moment timestamps', () 
   assert.ok(boosted[30] > base[30]);
 });
 
+test('clampPaneWidths preserves center stage minimum width on narrow viewports', () => {
+  const roomy = LibraryState.clampPaneWidths(228, 344, 1400, 'studio');
+  assert.deepEqual(roomy, { sidebar: 228, inspector: 344 });
+
+  const narrow = LibraryState.clampPaneWidths(340, 460, 980, 'studio', 390);
+  assert.ok(narrow.sidebar + narrow.inspector + 10 + 390 <= 980);
+  assert.ok(narrow.sidebar >= 176);
+  assert.ok(narrow.inspector >= 280);
+
+  const theaterNarrow = LibraryState.clampPaneWidths(228, 460, 820, 'theater', 390);
+  assert.equal(theaterNarrow.inspector, 425);
+});
+

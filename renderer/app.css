@@ -8,8 +8,8 @@
   --line: #252a36;
   --line-strong: #323949;
   --text: #f1f3f9;
-  --text-sec: #a6aebe;
-  --muted: #768094;
+  --text-sec: #b2bac9;
+  --muted: #8e98ac;
   --accent: #f97316;
   --accent-hi: #fb923c;
   --accent-ink: #160902;
@@ -503,18 +503,18 @@ input[type="checkbox"] {
   display: none !important;
 }
 
-.workspace[data-mode="theater"] {
+.workspace[data-mode="theater"]:not([data-empty="true"]) {
   grid-template-columns: minmax(0, 1fr) 5px var(--inspector-w);
 }
 
-.workspace[data-mode="theater"] #sidebar,
-.workspace[data-mode="theater"] #splitLeft,
-.workspace[data-mode="theater"] #splitStage,
-.workspace[data-mode="theater"] #binPane {
+.workspace[data-mode="theater"]:not([data-empty="true"]) #sidebar,
+.workspace[data-mode="theater"]:not([data-empty="true"]) #splitLeft,
+.workspace[data-mode="theater"]:not([data-empty="true"]) #splitStage,
+.workspace[data-mode="theater"]:not([data-empty="true"]) #binPane {
   display: none !important;
 }
 
-.workspace[data-mode="theater"] .stage-pane {
+.workspace[data-mode="theater"]:not([data-empty="true"]) .stage-pane {
   height: 100% !important;
   flex: 1;
 }
@@ -2495,6 +2495,16 @@ dialog::backdrop {
 ::-webkit-scrollbar-thumb:hover {
   background: #3a4255;
   background-clip: content-box;
+}
+
+@media (max-width: 1180px) {
+  .transport-bar {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+  .transport-center kbd {
+    display: none;
+  }
 }
 
 @media (max-width: 1120px) {

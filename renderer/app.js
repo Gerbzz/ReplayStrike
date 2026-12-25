@@ -58,6 +58,7 @@ const state = {
   selected: [], // clip paths, in the order they were picked
   current: null,
   duration: 0,
+  playhead: 0,
   trim: [0, 0],
   loopTrim: true,
   baseSpeed: 1,
@@ -100,13 +101,30 @@ function saveLayoutPrefs() {
 }
 
 function applyLayoutVars() {
+  const effectiveMode = $('workspace') && $('workspace').dataset.empty === 'true' ? 'browser' : state.mode;
+  const clamped = LibraryState.clampPaneWidths(
+    state.layout.sidebar,
+    state.layout.inspector,
+    window.innerWidth,
+    effectiveMode
+  );
   const root = document.documentElement.style;
-  root.setProperty('--sidebar-w', `${state.layout.sidebar}px`);
-  root.setProperty('--inspector-w', `${state.layout.inspector}px`);
+  root.setProperty('--sidebar-w', `${clamped.sidebar}px`);
+  root.setProperty('--inspector-w', `${clamped.inspector}px`);
   root.setProperty('--stage-h', `${state.layout.stage}px`);
+  const leftSplit = $('splitLeft');
+  if (leftSplit) leftSplit.setAttribute('aria-valuenow', String(clamped.sidebar));
+  const rightSplit = $('splitRight');
+  if (rightSplit) rightSplit.setAttribute('aria-valuenow', String(clamped.inspector));
+  const stageSplit = $('splitStage');
+  if (stageSplit) stageSplit.setAttribute('aria-valuenow', String(state.layout.stage));
 }
 
 applyLayoutVars();
+window.addEventListener('resize', () => {
+  applyLayoutVars();
+  layoutFrame();
+});
 
 /* ---------- helpers ---------- */
 
@@ -211,6 +229,7 @@ function setWorkspaceMode(mode) {
     $(id).classList.toggle('active', active);
     $(id).setAttribute('aria-selected', String(active));
   }
+  applyLayoutVars();
   saveLayoutPrefs();
   requestAnimationFrame(layoutFrame);
 }
@@ -251,8 +270,11 @@ for (const id of ['tabFx', 'tabHype', 'tabFile']) {
 $('viewGrid').addEventListener('click', () => setDensity('grid'));
 $('viewList').addEventListener('click', () => setDensity('list'));
 
-function attachSplitter(splitterId, getNextValue, applyValue, resetValue) {
+function attachSplitter(splitterId, getNextValue, applyValue, resetValue, keyAxis, minVal, maxVal, getCurrent) {
   const bar = $(splitterId);
+  bar.setAttribute('aria-valuemin', String(minVal));
+  bar.setAttribute('aria-valuemax', String(maxVal));
+  bar.setAttribute('aria-valuenow', String(getCurrent()));
   let active = false;
   bar.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
@@ -280,19 +302,49 @@ function attachSplitter(splitterId, getNextValue, applyValue, resetValue) {
     saveLayoutPrefs();
     layoutFrame();
   });
+  bar.addEventListener('keydown', (ev) => {
+    const step = ev.shiftKey ? 40 : 16;
+    let next = null;
+    if (ev.key === 'Home') {
+      next = resetValue;
+    } else if (keyAxis === 'left' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      next = LibraryState.clampSize(getCurrent() + (ev.key === 'ArrowRight' ? step : -step), minVal, maxVal, resetValue);
+    } else if (keyAxis === 'right' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      next = LibraryState.clampSize(getCurrent() + (ev.key === 'ArrowLeft' ? step : -step), minVal, maxVal, resetValue);
+    } else if (keyAxis === 'stage' && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+      const maxStage = Math.max(260, Math.round($('centerCol').clientHeight * 0.74));
+      next = LibraryState.clampSize(getCurrent() + (ev.key === 'ArrowDown' ? step : -step), minVal, maxStage, resetValue);
+    }
+    if (next != null) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyValue(next);
+      applyLayoutVars();
+      saveLayoutPrefs();
+      layoutFrame();
+    }
+  });
 }
 
 attachSplitter(
   'splitLeft',
   (ev) => LibraryState.clampSize(ev.clientX, 184, 340, 228),
   (v) => (state.layout.sidebar = v),
-  228
+  228,
+  'left',
+  184,
+  340,
+  () => state.layout.sidebar
 );
 attachSplitter(
   'splitRight',
   (ev) => LibraryState.clampSize(window.innerWidth - ev.clientX, 296, 460, 344),
   (v) => (state.layout.inspector = v),
-  344
+  344,
+  'right',
+  296,
+  460,
+  () => state.layout.inspector
 );
 attachSplitter(
   'splitStage',
@@ -302,7 +354,11 @@ attachSplitter(
     return LibraryState.clampSize(ev.clientY - top, 240, maxStage, 430);
   },
   (v) => (state.layout.stage = v),
-  430
+  430,
+  'stage',
+  240,
+  680,
+  () => state.layout.stage
 );
 
 /* ---------- library ---------- */
@@ -493,6 +549,7 @@ function renderGrid() {
   const noLibrary = !state.loading && state.clips.length === 0;
   const noResults = !state.loading && !noLibrary && list.length === 0;
   $('workspace').dataset.empty = String(noLibrary);
+  applyLayoutVars();
   $('loadingState').hidden = !state.loading;
   grid.hidden = state.loading || noLibrary || noResults;
   $('empty').hidden = !noLibrary;
@@ -911,9 +968,15 @@ function drawTimelineCanvas() {
   const barCount = Math.max(24, Math.floor((w - 8) / barStep));
   const dur = state.duration || (state.current.meta && state.current.meta.duration) || 10;
   const moments = (state.analysis && state.analysis.moments) || [];
-  let peaks = waveformCache.get(state.current.path);
-  if (!peaks || peaks.length !== barCount) {
+  const waveKey = `${state.current.key || state.current.path}|${barCount}|${Math.round(dur * 10)}|${moments.length}`;
+  let peaks = waveformCache.get(waveKey);
+  if (!peaks) {
     peaks = LibraryState.syntheticWaveform(state.current.key || state.current.path, barCount, dur, moments);
+    if (waveformCache.size >= 64) {
+      const oldest = waveformCache.keys().next().value;
+      if (oldest !== undefined) waveformCache.delete(oldest);
+    }
+    waveformCache.set(waveKey, peaks);
   }
 
   const [trimA, trimB] = state.trim;
@@ -1121,6 +1184,7 @@ function setDuration(d) {
   const saved = state.current && state.current.edit && state.current.edit.trim;
   state.trim = saved && saved[1] <= d + 0.1 ? [saved[0], Math.min(saved[1], d)] : [0, d];
   const initialHead = state.trim[0] > 0.05 ? state.trim[0] : 0;
+  state.playhead = initialHead;
   $('trimHead').style.left = `${Math.max(0, Math.min(100, (initialHead / d) * 100))}%`;
   $('tcNow').textContent = fmtPrecise(initialHead);
   renderRuler(d);
@@ -1164,6 +1228,7 @@ function clearStage() {
   video.load();
   state.current = null;
   state.duration = 0;
+  state.playhead = 0;
   state.trim = [0, 0];
   state.analysis = null;
   $('stageEmpty').hidden = false;
@@ -1183,6 +1248,7 @@ function openPlayer(clip, { autoplay = true } = {}) {
   state.current = clip;
   state.pendingAutoplay = autoplay;
   state.duration = 0;
+  state.playhead = 0;
   state.trim = [0, 0];
   state.fx = blankFx();
   if (clip.edit && clip.edit.moment != null) state.fx.moment = clip.edit.moment;
@@ -1243,18 +1309,29 @@ $('stagePlayOverlay').addEventListener('dblclick', () => {
   setWorkspaceMode(state.mode === 'theater' ? 'studio' : 'theater');
 });
 
+function seekPlayhead(t) {
+  const d = state.duration || (state.current && state.current.meta && state.current.meta.duration) || 0;
+  const clamped = d > 0 ? Math.max(0, Math.min(d, Number.isFinite(t) ? t : 0)) : 0;
+  syncPlayheadReadout(clamped);
+  try {
+    video.currentTime = clamped;
+  } catch {
+    // Codec unavailable in WebView2; synthetic playhead still tracks timeline accurately.
+  }
+}
+
 $('btnStepBack').addEventListener('click', () => {
   if (!state.current || !state.duration) return;
   video.pause();
   const fps = (state.current.meta && state.current.meta.fps) || 60;
-  video.currentTime = LibraryState.stepFrameTime(video.currentTime, state.duration, fps, -1);
+  seekPlayhead(LibraryState.stepFrameTime(state.playhead, state.duration, fps, -1));
 });
 
 $('btnStepFwd').addEventListener('click', () => {
   if (!state.current || !state.duration) return;
   video.pause();
   const fps = (state.current.meta && state.current.meta.fps) || 60;
-  video.currentTime = LibraryState.stepFrameTime(video.currentTime, state.duration, fps, 1);
+  seekPlayhead(LibraryState.stepFrameTime(state.playhead, state.duration, fps, 1));
 });
 
 $('btnLoop').addEventListener('click', () => {
@@ -1281,6 +1358,7 @@ video.addEventListener('ended', syncPlayButton);
 function syncPlayheadReadout(t) {
   const d = state.duration || 1;
   const safeT = Math.max(0, Math.min(d, Number.isFinite(t) ? t : 0));
+  state.playhead = safeT;
   const pct = Math.max(0, Math.min(100, (safeT / d) * 100));
   $('trimHead').style.left = `${pct}%`;
   $('trim').setAttribute('aria-valuenow', String(Math.round(pct)));
@@ -1344,17 +1422,17 @@ trimBar.addEventListener('pointerdown', (ev) => {
   if (!state.duration) return;
   trimBar.setPointerCapture(ev.pointerId);
   dragEdge = ev.target.dataset.edge != null ? Number(ev.target.dataset.edge) : null;
-  if (dragEdge == null) video.currentTime = timeAt(ev);
+  if (dragEdge == null) seekPlayhead(timeAt(ev));
 });
 
 trimBar.addEventListener('pointermove', (ev) => {
   if (!trimBar.hasPointerCapture(ev.pointerId)) return;
   const t = timeAt(ev);
   if (dragEdge == null) {
-    video.currentTime = t;
+    seekPlayhead(t);
   } else {
     setTrim(dragEdge, t);
-    video.currentTime = state.trim[dragEdge];
+    seekPlayhead(state.trim[dragEdge]);
   }
 });
 
@@ -1368,15 +1446,15 @@ function setMoment(t) {
 
 function toggleMomentAtPlayhead() {
   if (!state.current || !state.duration) return;
-  if (state.fx.moment != null && Math.abs(state.fx.moment - video.currentTime) < 0.35) {
+  if (state.fx.moment != null && Math.abs(state.fx.moment - state.playhead) < 0.35) {
     setMoment(null);
   } else {
-    setMoment(video.currentTime);
+    setMoment(state.playhead);
   }
 }
 
-$('setStart').addEventListener('click', () => setTrim(0, video.currentTime));
-$('setEnd').addEventListener('click', () => setTrim(1, video.currentTime));
+$('setStart').addEventListener('click', () => setTrim(0, state.playhead));
+$('setEnd').addEventListener('click', () => setTrim(1, state.playhead));
 $('fxMomentQuick').addEventListener('click', toggleMomentAtPlayhead);
 $('trimReset').addEventListener('click', () => {
   if (!state.duration) return;
@@ -1389,7 +1467,7 @@ $('trimReset').addEventListener('click', () => {
 
 function seekTo(t) {
   if (!state.current) return;
-  video.currentTime = Math.max(0, t);
+  seekPlayhead(Math.max(0, t));
   video.play().catch(() => {});
 }
 
@@ -1504,7 +1582,7 @@ const onFxChange = () => {
 const renderStyleChips = chipGroup('styleChips', STYLE_OPTIONS, () => state.fx, 'style', onFxChange);
 const renderFormatChips = chipGroup('formatChips', FORMAT_OPTIONS, () => state.fx, 'format', onFxChange);
 
-$('fxMoment').addEventListener('click', () => state.current && setMoment(video.currentTime));
+$('fxMoment').addEventListener('click', () => state.current && setMoment(state.playhead));
 $('fxMomentClear').addEventListener('click', () => setMoment(null));
 $('fxTitle').addEventListener('input', (ev) => {
   state.fx.title = ev.target.value;
@@ -1814,7 +1892,8 @@ $('reelGo').addEventListener('click', async () => {
     state.game = null;
     renderSidebar();
     renderGrid();
-    const made = state.clips.find((c) => c.path === out.path);
+    const outLower = String(out.path || '').toLowerCase();
+    const made = state.clips.find((c) => String(c.path || '').toLowerCase() === outLower);
     if (made) openPlayer(made, { autoplay: true });
   } catch (err) {
     setReelStatus('error', errorText(err));
@@ -2006,6 +2085,7 @@ document.addEventListener('keydown', (ev) => {
   const k = ev.key;
   const kl = k.toLowerCase();
   const onCard = ev.target && ev.target.classList && ev.target.classList.contains('card');
+  const onSplitter = ev.target && ev.target.classList && ev.target.classList.contains('splitter');
 
   if (k === '?') {
     ev.preventDefault();
@@ -2029,9 +2109,9 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     togglePlayback();
   } else if (kl === 'i') {
-    setTrim(0, video.currentTime);
+    setTrim(0, state.playhead);
   } else if (kl === 'o') {
-    setTrim(1, video.currentTime);
+    setTrim(1, state.playhead);
   } else if (kl === 'r' && !ev.ctrlKey) {
     if (state.duration) {
       state.trim = [0, state.duration];
@@ -2043,10 +2123,10 @@ document.addEventListener('keydown', (ev) => {
     else toggleMomentAtPlayhead();
   } else if (kl === 'u') {
     $('btnMute').click();
-  } else if (kl === 'j' || (k === 'ArrowLeft' && !onCard)) {
-    if (state.current) video.currentTime = Math.max(0, video.currentTime - 5);
-  } else if (kl === 'l' || (k === 'ArrowRight' && !onCard)) {
-    if (state.current && state.duration) video.currentTime = Math.min(state.duration, video.currentTime + 5);
+  } else if (kl === 'j' || (k === 'ArrowLeft' && !onCard && !onSplitter)) {
+    if (state.current) seekPlayhead(state.playhead - 5);
+  } else if (kl === 'l' || (k === 'ArrowRight' && !onCard && !onSplitter)) {
+    if (state.current && state.duration) seekPlayhead(state.playhead + 5);
   } else if (k === ',') {
     $('btnStepBack').click();
   } else if (k === '.') {

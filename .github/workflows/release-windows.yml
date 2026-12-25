@@ -1,0 +1,194 @@
+name: Release Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_INCREMENTAL: '0'
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  release-windows:
+    name: Build & Package ReplayStrike (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        shell: pwsh
+        run: npm ci
+
+      - name: Validate UI bundle, Dark-Studio tokens, and unit tests
+        shell: pwsh
+        run: |
+          npm run check
+          npm test
+
+      - name: Setup stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Run Rust unit tests
+        shell: pwsh
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Fetch FFmpeg and whisper.cpp runtime sidecars
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & scripts/fetch-binaries.ps1
+          foreach ($req in @(
+            'src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe',
+            'src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe',
+            'src-tauri/whisper/whisper-cli.exe'
+          )) {
+            if (-not (Test-Path -LiteralPath $req)) {
+              throw "Missing required bundled sidecar: $req"
+            }
+          }
+
+      - name: Build Tauri Windows x64 release
+        shell: pwsh
+        run: npm run build
+
+      - name: Package ReplayStrike-windows-x64.zip and build-manifest.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $version = $pkg.version
+          if (-not $version) { throw 'Could not read version from package.json' }
+
+          $commit = (git rev-parse HEAD).Trim()
+          $releaseDir = 'src-tauri/target/release'
+          $exeSource = Join-Path $releaseDir 'replaystrike.exe'
+          if (-not (Test-Path -LiteralPath $exeSource)) {
+            throw "Expected compiled executable not found at $exeSource"
+          }
+
+          $distDir = 'dist'
+          $stageDir = Join-Path $distDir 'stage-ReplayStrike-windows-x64'
+          Remove-Item -Recurse -Force $distDir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          # Top-level executable and sidecars required by PWDS Strike Launcher PortableZip
+          # and src-tauri/src/{ffmpeg,analyze}.rs runtime discovery beside replaystrike.exe.
+          Copy-Item -LiteralPath $exeSource -Destination (Join-Path $stageDir 'replaystrike.exe')
+          Copy-Item -LiteralPath 'src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe' -Destination (Join-Path $stageDir 'ffmpeg.exe')
+          Copy-Item -LiteralPath 'src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe' -Destination (Join-Path $stageDir 'ffprobe.exe')
+
+          $stageWhisper = Join-Path $stageDir 'whisper'
+          New-Item -ItemType Directory -Force -Path $stageWhisper | Out-Null
+          Copy-Item -Path 'src-tauri/whisper/*' -Destination $stageWhisper -Recurse -Force
+
+          foreach ($doc in @('strike-app.json', 'PROJECT.md', 'README.md')) {
+            if (Test-Path -LiteralPath $doc) {
+              Copy-Item -LiteralPath $doc -Destination $stageDir
+            }
+          }
+
+          $binaries = @()
+          foreach ($rel in @('replaystrike.exe', 'ffmpeg.exe', 'ffprobe.exe', 'whisper/whisper-cli.exe')) {
+            $full = Join-Path $stageDir $rel
+            $binaries += [ordered]@{
+              name   = $rel
+              size   = (Get-Item -LiteralPath $full).Length
+              sha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+
+          $zipName = 'ReplayStrike-windows-x64.zip'
+          $zipPath = Join-Path $distDir $zipName
+          $builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+
+          $innerManifest = [ordered]@{
+            id          = 'replaystrike'
+            name        = 'ReplayStrike'
+            repo        = 'Gerbzz/ReplayStrike'
+            version     = $version
+            commit      = $commit
+            target      = $env:TARGET
+            binary_name = 'replaystrike.exe'
+            artifact    = $zipName
+            built_at    = $builtAtUtc
+            binaries    = $binaries
+          }
+          $innerManifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stageDir 'build-manifest.json') -Encoding UTF8
+
+          Compress-Archive -Path "$stageDir/*" -DestinationPath $zipPath -Force
+          Remove-Item -Recurse -Force $stageDir
+
+          $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item -LiteralPath $zipPath).Length
+
+          $nsisSetup = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $installerEntry = $null
+          if ($nsisSetup) {
+            $destInstaller = Join-Path $distDir $nsisSetup.Name
+            Copy-Item -LiteralPath $nsisSetup.FullName -Destination $destInstaller -Force
+            $installerEntry = [ordered]@{
+              name   = $nsisSetup.Name
+              size   = $nsisSetup.Length
+              sha256 = (Get-FileHash -LiteralPath $destInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+
+          $releaseManifest = [ordered]@{
+            id          = 'replaystrike'
+            name        = 'ReplayStrike'
+            repo        = 'Gerbzz/ReplayStrike'
+            version     = $version
+            commit      = $commit
+            target      = $env:TARGET
+            binary_name = 'replaystrike.exe'
+            artifact    = $zipName
+            sha256      = $zipHash
+            size        = $zipSize
+            built_at    = $builtAtUtc
+            installer   = $installerEntry
+            binaries    = $binaries
+          }
+          $manifestPath = Join-Path $distDir 'build-manifest.json'
+          $releaseManifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+          Write-Output "Packaged $zipName ($zipSize bytes, sha256=$zipHash)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReplayStrike-windows-x64
+          path: |
+            dist/ReplayStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/*-setup.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ReplayStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/*-setup.exe
+          generate_release_notes: true

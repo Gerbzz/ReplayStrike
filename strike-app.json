@@ -1,0 +1,28 @@
+{
+  "id": "replaystrike",
+  "name": "ReplayStrike",
+  "repo": "Gerbzz/ReplayStrike",
+  "publisher": "PWDS",
+  "category": "Gaming & Replay",
+  "lane": "bucket_b",
+  "version": "0.3.0",
+  "bundle_id": "com.pwds.replaystrike",
+  "tauri_identifier": "gg.replaystrike.desktop",
+  "upstream": null,
+  "upstream_commit": null,
+  "stack": "tauri-2-rust-vanilla-js-ffmpeg-whisper",
+  "binary_name": "replaystrike.exe",
+  "portable_zip_pattern": "ReplayStrike-windows-x64.zip",
+  "appdata_dir": "%APPDATA%\\ReplayStrike",
+  "exports_dir": "%USERPROFILE%\\Videos\\ReplayStrike",
+  "ui_theme": "pwds-dark-studio",
+  "release_workflow": ".github/workflows/release-windows.yml",
+  "file_associations": [
+    ".mp4",
+    ".mkv",
+    ".mov",
+    ".webm",
+    ".m4v",
+    ".avi"
+  ]
+}
