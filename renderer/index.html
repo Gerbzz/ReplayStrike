@@ -2,222 +2,544 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ReplayStrike</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <aside class="sidebar">
+  <header class="titlebar" id="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
-      <img class="brand-mark" src="replaystrike-logo.png" alt="" width="30" height="30">
-      <span>Replay<b>Strike</b></span>
+      <img class="brand-mark" src="replaystrike-logo.png" alt="" width="28" height="28">
+      <span class="brand-wordmark">Replay<b>Strike</b></span>
+      <span class="brand-pill">PWDS</span>
     </div>
-    <div class="side-label">Library</div>
-    <nav class="games" id="games"></nav>
-    <div class="sidebar-foot">
-      <div class="sources-summary" id="sourcesSummary"></div>
-      <button class="btn ghost block" id="openSettings">Folders &amp; accounts</button>
-    </div>
-  </aside>
 
-  <main class="main">
-    <header class="toolbar" data-tauri-drag-region>
-      <h1 id="heading" data-tauri-drag-region>All clips</h1>
-      <input type="search" id="search" placeholder="Search clips" aria-label="Search clips" autocomplete="off">
-      <select id="sort" aria-label="Sort">
-        <option value="new">Newest first</option>
-        <option value="old">Oldest first</option>
-        <option value="long">Longest</option>
-        <option value="big">Largest</option>
-      </select>
-      <button class="btn ghost" id="rescan">Rescan</button>
-      <div class="win-controls">
-        <button id="winMin" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
-        <button id="winMax" aria-label="Maximize"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
-        <button id="winClose" class="win-close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+    <div class="mode-switch" role="tablist" aria-label="Workspace layout">
+      <button class="mode-btn active" id="modeStudio" data-mode="studio" role="tab" aria-selected="true" title="Split studio layout (1)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.8"/><path d="M5 2.5v11M11.2 2.5v11M5 8.5h6.2"/></svg>
+        <span>Studio</span>
+      </button>
+      <button class="mode-btn" id="modeBrowser" data-mode="browser" role="tab" aria-selected="false" title="Full clip browser (2)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.5" width="5.2" height="4.8" rx="1"/><rect x="9" y="2.5" width="5.2" height="4.8" rx="1"/><rect x="1.8" y="9" width="5.2" height="4.8" rx="1"/><rect x="9" y="9" width="5.2" height="4.8" rx="1"/></svg>
+        <span>Library</span>
+      </button>
+      <button class="mode-btn" id="modeTheater" data-mode="theater" role="tab" aria-selected="false" title="Focus player stage (3)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.8"/><path d="M6.5 5.6 10.6 8l-4.1 2.4Z"/></svg>
+        <span>Theater</span>
+      </button>
+    </div>
+
+    <div class="titlebar-spacer" data-tauri-drag-region></div>
+
+    <div class="titlebar-tools">
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3.4 3.4"/></svg>
+        <input type="search" id="search" placeholder="Search clips, games, codecs…" aria-label="Search clips" autocomplete="off">
+        <button class="search-clear" id="searchClear" aria-label="Clear search" hidden>&times;</button>
+        <kbd class="search-kbd" id="searchKbd">/</kbd>
       </div>
-    </header>
-    <section class="grid" id="grid" aria-label="Clips"></section>
-    <section class="results-empty" id="resultsEmpty" hidden>
-      <h2 id="resultsHeading"></h2>
-      <p id="resultsText"></p>
-      <button class="btn" id="resultsAction"></button>
-    </section>
-    <section class="empty" id="empty" hidden>
-      <h2>No clips found yet</h2>
-      <p id="emptyText"></p>
-      <button class="btn primary" id="emptyAdd">Add a clips folder</button>
-    </section>
-    <div class="selbar" id="selbar" hidden>
-      <span id="selCount"></span>
-      <button class="btn primary" id="makeMontage">Auto montage</button>
-      <button class="btn" id="makeReel">Create highlight reel</button>
-      <button class="btn ghost" id="clearSel">Clear</button>
-    </div>
-  </main>
 
-  <dialog class="player" id="player">
-    <div class="player-stage">
-      <div class="screen" id="screen">
-        <video id="video" controls preload="metadata"></video>
-        <div class="frame" id="frame">
-          <div class="vig"></div>
-          <div class="bar-top"></div>
-          <div class="bar-bottom"></div>
-          <div class="mask mask-l" id="maskL"></div>
-          <div class="mask mask-r" id="maskR"></div>
-          <div class="title-preview" id="titlePreview"></div>
-          <div class="slow-badge" id="slowBadge" hidden>SLOW-MO</div>
+      <button class="btn ghost icon-text" id="rescan" title="Rescan watched folders (Ctrl+R)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 8a5.4 5.4 0 1 1-1.4-3.6M13.5 2.6v2.8h-2.8"/></svg>
+        <span>Rescan</span>
+      </button>
+
+      <button class="btn ghost icon-only" id="openShortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8"/><path d="M4.2 6.5h1.2M7.4 6.5h1.2M10.6 6.5h1.2M4.8 9.6h6.4"/></svg>
+      </button>
+
+      <button class="btn ghost icon-only" id="topSettings" aria-label="Folders and accounts" title="Folders &amp; accounts">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.6A1.6 1.6 0 0 1 3.6 3h2.7l1.3 1.5h4.8A1.6 1.6 0 0 1 14 6.1v5.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.9Z"/></svg>
+      </button>
+    </div>
+
+    <div class="win-controls">
+      <button id="winMin" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8"/></svg></button>
+      <button id="winMax" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+      <button id="winClose" class="win-close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+    </div>
+  </header>
+
+  <div class="workspace" id="workspace" data-mode="studio" data-empty="false">
+    <aside class="sidebar" id="sidebar" aria-label="Library navigation">
+      <div class="sidebar-scroll">
+        <div class="side-section-title">Library</div>
+        <nav class="nav-list" id="navViews" aria-label="Views"></nav>
+
+        <div class="side-section-head">
+          <span class="side-section-title">Games</span>
+          <span class="side-count-meta" id="gamesTotalMeta"></span>
+        </div>
+        <nav class="nav-list games-list" id="games" aria-label="Games"></nav>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="watch-card">
+          <div class="watch-row">
+            <span class="pulse-dot" id="watchDot"></span>
+            <span class="sources-summary" id="sourcesSummary">Scanning folders…</span>
+          </div>
+          <div class="library-totals" id="libraryTotals">Checking local recorders</div>
+        </div>
+        <button class="btn block" id="openSettings">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.6A1.6 1.6 0 0 1 3.6 3h2.7l1.3 1.5h4.8A1.6 1.6 0 0 1 14 6.1v5.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.9Z"/></svg>
+          <span>Folders &amp; accounts</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="splitter splitter-v" id="splitLeft" role="separator" aria-orientation="vertical" aria-label="Resize library sidebar" tabindex="0"></div>
+
+    <main class="center-col" id="centerCol">
+      <section class="stage-pane" id="stagePane" aria-label="Clip preview and timeline">
+        <div class="stage-header">
+          <div class="stage-title-group">
+            <div class="clip-step-nav">
+              <button class="btn ghost small icon-only" id="prevClip" aria-label="Previous clip" title="Previous clip ([)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+              </button>
+              <button class="btn ghost small icon-only" id="nextClip" aria-label="Next clip" title="Next clip (])">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+              </button>
+            </div>
+            <div class="stage-clip-copy">
+              <h2 id="clipTitle">Select a clip to preview</h2>
+              <div class="clip-badges" id="clipBadges"></div>
+            </div>
+          </div>
+
+          <div class="stage-actions">
+            <div class="link-pill" id="linkRow" hidden>
+              <span class="link-dot"></span>
+              <a href="#" id="linkUrl"></a>
+              <button class="btn ghost tiny" id="linkCopy">Copy</button>
+            </div>
+            <button class="btn ghost small icon-only" id="stageReveal" aria-label="Show clip in Explorer" title="Show in Explorer">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.8A1.5 1.5 0 0 1 3.7 3.3h2.6l1.2 1.4h4.8a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5Z"/></svg>
+            </button>
+            <button class="btn ghost small icon-only" id="toggleTheater" aria-label="Toggle theater view" title="Toggle theater view (3)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="screen-wrap">
+          <div class="screen" id="screen" data-style="none" data-format="original">
+            <video id="video" preload="metadata" playsinline></video>
+            <div class="frame" id="frame">
+              <div class="vig"></div>
+              <div class="bar-top"></div>
+              <div class="bar-bottom"></div>
+              <div class="mask mask-l" id="maskL"></div>
+              <div class="mask mask-r" id="maskR"></div>
+              <div class="safe-guide" id="safeGuide" hidden></div>
+              <div class="title-preview" id="titlePreview"></div>
+              <div class="slow-badge" id="slowBadge" hidden>0.5&times; SLOW-MO</div>
+            </div>
+            <button class="stage-play-flash" id="stagePlayOverlay" aria-label="Toggle playback" tabindex="-1"></button>
+            <div class="stage-empty" id="stageEmpty" hidden>
+              <p>Pick a clip below to load it onto the stage.</p>
+            </div>
+          </div>
+          <div class="video-note" id="videoNote" hidden></div>
+        </div>
+
+        <div class="timeline-deck">
+          <div class="trim-ruler" id="trimRuler" aria-hidden="true"></div>
+          <div class="trim" id="trim" role="slider" aria-label="Clip timeline and trim range" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+            <canvas class="trim-canvas" id="trimCanvas" aria-hidden="true"></canvas>
+            <div class="trim-dim trim-dim-l" id="trimDimL"></div>
+            <div class="trim-dim trim-dim-r" id="trimDimR"></div>
+            <div class="trim-range" id="trimRange"></div>
+            <div class="trim-slow-span" id="trimSlowSpan" hidden></div>
+            <div class="trim-hype" id="trimHype"></div>
+            <div class="trim-moment" id="trimMoment" title="Slow-mo peak (M)" hidden></div>
+            <div class="trim-head" id="trimHead"></div>
+            <div class="trim-handle trim-handle-l" id="trimStart" data-edge="0" title="Drag In point (I)"></div>
+            <div class="trim-handle trim-handle-r" id="trimEnd" data-edge="1" title="Drag Out point (O)"></div>
+          </div>
+
+          <div class="transport-bar">
+            <div class="transport-left">
+              <button class="btn primary small icon-only" id="btnPlay" aria-label="Play or pause" title="Play / Pause (Space)">
+                <svg id="playIcon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.4 12.6 8 5 12.6Z"/></svg>
+                <svg id="pauseIcon" viewBox="0 0 16 16" aria-hidden="true" hidden><rect x="4.2" y="3.4" width="2.6" height="9.2" rx=".6"/><rect x="9.2" y="3.4" width="2.6" height="9.2" rx=".6"/></svg>
+              </button>
+              <button class="btn ghost small icon-only" id="btnStepBack" aria-label="Step back one frame" title="Previous frame (,)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 3.8v8.4M11.6 3.8 6.4 8l5.2 4.2Z"/></svg>
+              </button>
+              <button class="btn ghost small icon-only" id="btnStepFwd" aria-label="Step forward one frame" title="Next frame (.)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.8 3.8v8.4M4.4 3.8 9.6 8l-5.2 4.2Z"/></svg>
+              </button>
+              <div class="timecode" aria-label="Playback timecode">
+                <span id="tcNow">00:00.0</span>
+                <span class="tc-sep">/</span>
+                <span id="tcTotal">00:00.0</span>
+              </div>
+            </div>
+
+            <div class="transport-center">
+              <button class="btn ghost small" id="setStart" title="Set trim start at playhead (I)">In <kbd>I</kbd></button>
+              <button class="btn ghost small" id="setEnd" title="Set trim end at playhead (O)">Out <kbd>O</kbd></button>
+              <button class="btn ghost small" id="fxMomentQuick" title="Mark slow-mo moment at playhead (M)">Slow-mo <kbd>M</kbd></button>
+              <span class="trim-label" id="trimLabel">Whole clip</span>
+              <button class="btn ghost tiny" id="trimReset" title="Reset trim to full clip (R)">Reset</button>
+            </div>
+
+            <div class="transport-right">
+              <button class="btn ghost small toggle-pill active" id="btnLoop" aria-pressed="true" title="Loop trimmed selection">Loop</button>
+              <select id="speedSelect" class="compact-select" aria-label="Playback speed" title="Preview speed">
+                <option value="0.5">0.5&times;</option>
+                <option value="1" selected>1&times;</option>
+                <option value="1.5">1.5&times;</option>
+                <option value="2">2&times;</option>
+              </select>
+              <button class="btn ghost small icon-only" id="btnMute" aria-label="Mute preview" title="Mute / unmute preview (U)">
+                <svg id="volOnIcon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.2h2.6L8.6 3.4v9.2L5.1 9.8H2.5Z"/><path d="M11 5.5a3.6 3.6 0 0 1 0 5M12.7 3.8a6 6 0 0 1 0 8.4"/></svg>
+                <svg id="volOffIcon" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M2.5 6.2h2.6L8.6 3.4v9.2L5.1 9.8H2.5Z"/><path d="m11 6 3 4M14 6l-3 4"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="splitter splitter-h" id="splitStage" role="separator" aria-orientation="horizontal" aria-label="Resize preview stage" tabindex="0"></div>
+
+      <section class="bin-pane" id="binPane" aria-label="Clip library">
+        <div class="bin-bar">
+          <div class="bin-bar-left">
+            <h1 id="heading">All clips</h1>
+            <div class="quick-filters" id="quickFilters" role="group" aria-label="Filter clips">
+              <button class="filter-pill active" data-filter="all">All</button>
+              <button class="filter-pill" data-filter="trimmed">Trimmed</button>
+              <button class="filter-pill" data-filter="hype">Hype</button>
+              <button class="filter-pill" data-filter="fps60">60fps+</button>
+            </div>
+          </div>
+
+          <div class="bin-bar-right">
+            <button class="btn ghost small" id="selectAllBtn" title="Select visible clips for reel or montage">Select visible</button>
+            <select id="sort" class="compact-select" aria-label="Sort clips">
+              <option value="new">Newest first</option>
+              <option value="old">Oldest first</option>
+              <option value="long">Longest</option>
+              <option value="big">Largest</option>
+              <option value="name">Name A–Z</option>
+            </select>
+            <div class="density-toggle" role="group" aria-label="Clip layout">
+              <button class="density-btn active" id="viewGrid" aria-label="Thumbnail grid" title="Thumbnail grid">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4.6" rx=".9"/><rect x="9" y="2.5" width="5" height="4.6" rx=".9"/><rect x="2" y="9" width="5" height="4.6" rx=".9"/><rect x="9" y="9" width="5" height="4.6" rx=".9"/></svg>
+              </button>
+              <button class="density-btn" id="viewList" aria-label="Compact list" title="Compact list">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="loading-grid" id="loadingState" hidden>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+        </div>
+
+        <section class="grid" id="grid" aria-label="Clips"></section>
+
+        <section class="results-empty" id="resultsEmpty" hidden>
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          </div>
+          <h2 id="resultsHeading"></h2>
+          <p id="resultsText"></p>
+          <button class="btn" id="resultsAction"></button>
+        </section>
+
+        <section class="empty" id="empty" hidden>
+          <div class="empty-hero-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="3.5"/><path d="m13.5 12 7 4-7 4Z"/></svg>
+          </div>
+          <h2>No clips found yet</h2>
+          <p id="emptyText"></p>
+          <div class="empty-sources" id="emptySources"></div>
+          <div class="empty-actions">
+            <button class="btn primary" id="emptyAdd">Add a clips folder</button>
+            <button class="btn" id="emptySettings">Review watched folders</button>
+          </div>
+        </section>
+
+        <div class="selbar" id="selbar" hidden>
+          <span class="sel-badge" id="selCount"></span>
+          <button class="btn primary small" id="makeMontage">Auto montage</button>
+          <button class="btn small" id="makeReel">Create highlight reel</button>
+          <button class="btn ghost small" id="clearSel">Clear</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="splitter splitter-v" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize inspector" tabindex="0"></div>
+
+    <aside class="inspector" id="inspector" aria-label="Clip inspector and sharing">
+      <div class="insp-tabs" role="tablist" aria-label="Inspector sections">
+        <button class="insp-tab active" id="tabFx" data-tab="fx" role="tab" aria-selected="true">Look &amp; audio</button>
+        <button class="insp-tab" id="tabHype" data-tab="hype" role="tab" aria-selected="false">
+          <span>Hype &amp; script</span>
+          <span class="tab-badge" id="hypeCountBadge" hidden>0</span>
+        </button>
+        <button class="insp-tab" id="tabFile" data-tab="file" role="tab" aria-selected="false">Details</button>
+      </div>
+
+      <div class="insp-scroll">
+        <section class="insp-panel" id="panelFx" role="tabpanel" aria-labelledby="tabFx">
+          <div class="control-group">
+            <div class="group-head">
+              <span class="field-label">Color look</span>
+              <button class="link-btn" id="fxReset">Reset effects</button>
+            </div>
+            <div class="chips" id="styleChips"></div>
+          </div>
+
+          <div class="control-group">
+            <div class="field-label">Aspect framing</div>
+            <div class="chips" id="formatChips"></div>
+          </div>
+
+          <div class="control-group">
+            <div class="field-label">Time warp (0.5&times; around peak)</div>
+            <div class="inline">
+              <button class="btn small grow" id="fxMoment">Slow-mo at playhead <kbd>M</kbd></button>
+              <button class="btn ghost small" id="fxMomentClear" hidden>Clear</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <div class="field-label">Intro overlay (first 3 seconds)</div>
+            <input type="text" id="fxTitle" maxlength="60" placeholder="Add a short clip title…">
+            <label class="check"><input type="checkbox" id="fxFades"> Smooth fade in and fade out</label>
+          </div>
+
+          <div class="control-group">
+            <div class="field-label">Audio mix</div>
+            <div class="inline">
+              <button class="btn small grow ellipsis" id="fxMusic">Add music track…</button>
+              <button class="btn ghost small" id="fxMusicClear" hidden>Remove</button>
+            </div>
+            <label class="range">
+              <span>Game audio level</span>
+              <output id="fxVolOut">100%</output>
+              <input type="range" id="fxVol" min="0" max="100" value="100">
+            </label>
+          </div>
+        </section>
+
+        <section class="insp-panel" id="panelHype" role="tabpanel" aria-labelledby="tabHype" hidden>
+          <div class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-title">Local Moment Detection</span>
+              <span class="ai-pill" id="whisperStatusPill">Checking…</span>
+            </div>
+            <p class="muted" id="hypeHint"></p>
+            <div class="inline">
+              <button class="btn small grow" id="hypeFind">Find hype moments</button>
+              <button class="btn primary small" id="hypeAuto" hidden>Auto highlight</button>
+            </div>
+          </div>
+
+          <div class="hype-list" id="hypeList"></div>
+
+          <details class="transcript" id="transcript" open hidden>
+            <summary>Timestamped transcript</summary>
+            <div id="transcriptLines"></div>
+          </details>
+        </section>
+
+        <section class="insp-panel" id="panelFile" role="tabpanel" aria-labelledby="tabFile" hidden>
+          <div class="control-group">
+            <div class="field-label">Technical metadata</div>
+            <dl class="meta-grid" id="metaGrid"></dl>
+          </div>
+
+          <div class="control-group">
+            <div class="field-label">Clip file actions</div>
+            <div class="file-actions">
+              <button class="btn small" id="saveEdit">Save edited copy</button>
+              <button class="btn small" id="copyFile">Copy original</button>
+              <button class="btn small" id="reveal">Show in folder</button>
+              <button class="btn small danger" id="trash">Move to Recycle Bin</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="share-dock">
+        <div class="share-dock-head">
+          <span class="dock-title">Share &amp; export</span>
+          <span class="dock-summary" id="exportSummaryTag">Whole clip</span>
+        </div>
+
+        <button class="btn primary block" id="upStreamable">Upload to Streamable &amp; copy link</button>
+
+        <div class="split">
+          <button class="btn block" id="discord">Copy for Discord</button>
+          <select id="discordSize" aria-label="Discord file size limit">
+            <option value="10">10 MB</option>
+            <option value="50">50 MB</option>
+            <option value="500">500 MB</option>
+          </select>
+        </div>
+
+        <div class="share-row-2">
+          <button class="btn small grow" id="upYouTube">Send to YouTube</button>
+          <button class="btn small grow" id="quickSaveEdit">Save edited copy</button>
+        </div>
+
+        <div class="status" id="status" hidden>
+          <div class="bar"><div class="bar-fill" id="barFill"></div></div>
+          <p id="statusText"></p>
         </div>
       </div>
-      <div class="video-note" id="videoNote" hidden></div>
-      <div class="trim" id="trim">
-        <div class="trim-range" id="trimRange"></div>
-        <div id="trimHype"></div>
-        <div class="trim-moment" id="trimMoment" hidden></div>
-        <div class="trim-head" id="trimHead"></div>
-        <div class="trim-handle" id="trimStart" data-edge="0"></div>
-        <div class="trim-handle" id="trimEnd" data-edge="1"></div>
-      </div>
-      <div class="trim-row">
-        <button class="btn ghost small" id="setStart">Set start <kbd>I</kbd></button>
-        <button class="btn ghost small" id="setEnd">Set end <kbd>O</kbd></button>
-        <span class="trim-label" id="trimLabel"></span>
-        <button class="btn ghost small" id="trimReset">Whole clip</button>
-      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar" aria-label="Workspace status">
+    <div class="status-left">
+      <span class="status-item"><span class="status-led" id="statusLed"></span><span id="statusBarState">Ready</span></span>
+      <span class="status-sep"></span>
+      <span class="status-item" id="statusBarSources">Scanning sources…</span>
+      <span class="status-sep"></span>
+      <span class="status-item muted-item" id="statusBarExportDir">Saves to Videos\ReplayStrike</span>
     </div>
-
-    <div class="player-side">
-      <button class="close" id="closePlayer" aria-label="Close">&times;</button>
-      <div class="side-scroll">
-      <h2 id="clipTitle"></h2>
-      <p class="muted" id="clipMeta"></p>
-
-      <h3>Hype moments</h3>
-      <p class="muted" id="hypeHint"></p>
-      <div class="hype-list" id="hypeList"></div>
-      <div class="inline">
-        <button class="btn small grow" id="hypeFind">Find hype moments</button>
-        <button class="btn primary small" id="hypeAuto" hidden>Auto highlight</button>
-      </div>
-      <details class="transcript" id="transcript" hidden>
-        <summary>Transcript</summary>
-        <div id="transcriptLines"></div>
-      </details>
-
-      <h3>Make it pop</h3>
-      <div class="field-label">Look</div>
-      <div class="chips" id="styleChips"></div>
-      <div class="field-label">Shape</div>
-      <div class="chips" id="formatChips"></div>
-      <div class="field-label">Slow-mo</div>
-      <div class="inline">
-        <button class="btn small grow" id="fxMoment">Slow-mo at playhead <kbd>M</kbd></button>
-        <button class="btn ghost small" id="fxMomentClear" hidden>Remove</button>
-      </div>
-      <div class="field-label">Title</div>
-      <input type="text" id="fxTitle" maxlength="60" placeholder="Shown for the first 3 seconds">
-      <div class="field-label">Music</div>
-      <div class="inline">
-        <button class="btn small grow ellipsis" id="fxMusic">Add your own track</button>
-        <button class="btn ghost small" id="fxMusicClear" hidden>Remove</button>
-      </div>
-      <label class="range">Game audio <output id="fxVolOut">100%</output>
-        <input type="range" id="fxVol" min="0" max="100" value="100">
-      </label>
-      <label class="check"><input type="checkbox" id="fxFades"> Fade in and out</label>
-      <button class="btn ghost small" id="fxReset">Reset effects</button>
-
-      <h3>File</h3>
-      <div class="file-actions">
-        <button class="btn small" id="saveEdit">Save edited copy</button>
-        <button class="btn small" id="copyFile">Copy original</button>
-        <button class="btn small" id="reveal">Show in folder</button>
-        <button class="btn small danger" id="trash">Delete</button>
-      </div>
-      </div>
-
-      <div class="side-dock">
-      <h3>Share</h3>
-      <button class="btn primary block" id="upStreamable">Upload to Streamable &amp; copy link</button>
-      <div class="split">
-        <button class="btn block" id="discord">Copy for Discord</button>
-        <select id="discordSize" aria-label="Discord file size limit">
-          <option value="10">10 MB</option>
-          <option value="50">50 MB</option>
-          <option value="500">500 MB</option>
-        </select>
-      </div>
-      <button class="btn block" id="upYouTube">Send to YouTube</button>
-
-      <div class="link-row" id="linkRow" hidden>
-        <a href="#" id="linkUrl"></a>
-        <button class="btn small" id="linkCopy">Copy</button>
-      </div>
-
-      <div class="status" id="status" hidden>
-        <div class="bar"><div class="bar-fill" id="barFill"></div></div>
-        <p id="statusText"></p>
-      </div>
-      </div>
+    <div class="status-right">
+      <span class="status-item muted-item" id="statusBarEngine">FFmpeg non-destructive pipeline</span>
+      <span class="status-sep"></span>
+      <button class="status-link" id="footerShortcuts">Space Play &middot; I/O Trim &middot; M Slow-mo &middot; ? Keys</button>
     </div>
-  </dialog>
+  </footer>
 
   <dialog class="sheet" id="reel">
-    <button class="close" id="closeReel" aria-label="Close">&times;</button>
-    <h2 id="reelHeading">Highlight reel</h2>
-    <p class="muted" id="reelNote"></p>
-    <ol class="reel-list" id="reelList"></ol>
-    <div id="reelCountField">
-      <div class="field-label">Moments to include</div>
-      <div class="chips four" id="reelCountChips"></div>
+    <div class="sheet-head">
+      <div>
+        <h2 id="reelHeading">Highlight reel</h2>
+        <p class="muted" id="reelSummaryMeta"></p>
+      </div>
+      <button class="close" id="closeReel" aria-label="Close">&times;</button>
     </div>
-    <div class="field-label">Look</div>
-    <div class="chips" id="reelStyleChips"></div>
-    <div class="field-label">Shape</div>
-    <div class="chips" id="reelFormatChips"></div>
-    <div class="field-label">Title</div>
-    <input type="text" id="reelTitle" maxlength="60" placeholder="Shown at the start">
-    <div class="field-label">Music</div>
-    <div class="inline">
-      <button class="btn small grow ellipsis" id="reelMusic">Add your own track</button>
-      <button class="btn ghost small" id="reelMusicClear" hidden>Remove</button>
+    <div class="sheet-body">
+      <p class="muted" id="reelNote"></p>
+      <ol class="reel-list" id="reelList"></ol>
+
+      <div id="reelCountField">
+        <div class="field-label">Moments to include</div>
+        <div class="chips four" id="reelCountChips"></div>
+      </div>
+
+      <div class="sheet-two-col">
+        <div>
+          <div class="field-label">Color look</div>
+          <div class="chips" id="reelStyleChips"></div>
+        </div>
+        <div>
+          <div class="field-label">Aspect framing</div>
+          <div class="chips" id="reelFormatChips"></div>
+        </div>
+      </div>
+
+      <div class="field-label">Opening title</div>
+      <input type="text" id="reelTitle" maxlength="60" placeholder="Shown during the opening 3 seconds">
+
+      <div class="field-label">Music bed</div>
+      <div class="inline">
+        <button class="btn small grow ellipsis" id="reelMusic">Add music track…</button>
+        <button class="btn ghost small" id="reelMusicClear" hidden>Remove</button>
+      </div>
+
+      <label class="range">
+        <span>Game audio level</span>
+        <output id="reelVolOut">100%</output>
+        <input type="range" id="reelVol" min="0" max="100" value="100">
+      </label>
+
+      <div class="status" id="reelStatus" hidden>
+        <div class="bar"><div class="bar-fill" id="reelBarFill"></div></div>
+        <p id="reelStatusText"></p>
+      </div>
     </div>
-    <label class="range">Game audio <output id="reelVolOut">100%</output>
-      <input type="range" id="reelVol" min="0" max="100" value="100">
-    </label>
-    <div class="row">
+    <div class="sheet-foot">
+      <button class="btn ghost" id="cancelReel">Cancel</button>
       <button class="btn primary" id="reelGo">Build reel</button>
-    </div>
-    <div class="status" id="reelStatus" hidden>
-      <div class="bar"><div class="bar-fill" id="reelBarFill"></div></div>
-      <p id="reelStatusText"></p>
     </div>
   </dialog>
 
   <dialog class="sheet" id="settings">
-    <button class="close" id="closeSettings" aria-label="Close">&times;</button>
-    <h2>Folders &amp; accounts</h2>
-
-    <h3>Clip folders</h3>
-    <p class="muted">Checked automatically every time ReplayStrike starts.</p>
-    <ul class="source-list" id="sourceList"></ul>
-    <button class="btn small" id="addFolder">Add folder</button>
-
-    <h3>Streamable</h3>
-    <p class="muted" id="streamableNote"></p>
-    <p class="notice" id="loginNotice" hidden></p>
-    <label class="stack">Email<input type="email" id="stEmail" autocomplete="off"></label>
-    <label class="stack">Password<input type="password" id="stPass" autocomplete="off" placeholder=""></label>
-    <div class="row">
-      <button class="btn primary small" id="saveLogin">Save</button>
-      <button class="btn ghost small" id="forgetLogin">Forget login</button>
+    <div class="sheet-head">
+      <div>
+        <h2>Folders &amp; accounts</h2>
+        <p class="muted">Originals stay untouched. ReplayStrike watches your clip folders automatically.</p>
+      </div>
+      <button class="close" id="closeSettings" aria-label="Close">&times;</button>
     </div>
+    <div class="sheet-body">
+      <div class="group-head">
+        <h3 class="section-sub">Watched clip folders</h3>
+        <button class="btn small" id="addFolder">Add folder</button>
+      </div>
+      <ul class="source-list" id="sourceList"></ul>
 
-    <h3>Exports</h3>
-    <p class="muted" id="exportNote"></p>
+      <h3 class="section-sub">Streamable account</h3>
+      <p class="muted" id="streamableNote"></p>
+      <p class="notice" id="loginNotice" hidden></p>
+      <div class="sheet-two-col">
+        <label class="stack">Email<input type="email" id="stEmail" autocomplete="off" placeholder="you@example.com"></label>
+        <label class="stack">Password<input type="password" id="stPass" autocomplete="off" placeholder=""></label>
+      </div>
+      <div class="row">
+        <button class="btn primary small" id="saveLogin">Save credentials</button>
+        <button class="btn ghost small" id="forgetLogin">Forget login</button>
+      </div>
+
+      <h3 class="section-sub">Export output</h3>
+      <div class="export-path-box">
+        <span class="muted" id="exportNote"></span>
+        <button class="btn ghost tiny" id="copyExportPath">Copy path</button>
+      </div>
+    </div>
   </dialog>
 
-  <div class="toasts" id="toasts"></div>
+  <dialog class="sheet" id="shortcuts">
+    <div class="sheet-head">
+      <div>
+        <h2>Keyboard shortcuts</h2>
+        <p class="muted">Frame-accurate playback, trimming, and workspace navigation.</p>
+      </div>
+      <button class="close" id="closeShortcuts" aria-label="Close">&times;</button>
+    </div>
+    <div class="sheet-body">
+      <div class="shortcuts-grid">
+        <div class="shortcut-col">
+          <h3 class="section-sub">Stage &amp; Trimming</h3>
+          <div class="sc-row"><span>Play / Pause</span><span><kbd>Space</kbd> <kbd>K</kbd></span></div>
+          <div class="sc-row"><span>Step 1 frame back / forward</span><span><kbd>,</kbd> <kbd>.</kbd></span></div>
+          <div class="sc-row"><span>Seek 5 seconds back / forward</span><span><kbd>J</kbd> <kbd>L</kbd></span></div>
+          <div class="sc-row"><span>Set trim In / Out at playhead</span><span><kbd>I</kbd> <kbd>O</kbd></span></div>
+          <div class="sc-row"><span>Reset trim to full clip</span><span><kbd>R</kbd></span></div>
+          <div class="sc-row"><span>Mark slow-mo peak at playhead</span><span><kbd>M</kbd></span></div>
+          <div class="sc-row"><span>Mute / unmute preview</span><span><kbd>U</kbd></span></div>
+        </div>
+        <div class="shortcut-col">
+          <h3 class="section-sub">Library &amp; Workspace</h3>
+          <div class="sc-row"><span>Studio / Library / Theater view</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></div>
+          <div class="sc-row"><span>Previous / Next clip</span><span><kbd>[</kbd> <kbd>]</kbd></span></div>
+          <div class="sc-row"><span>Search library</span><span><kbd>Ctrl+F</kbd> <kbd>/</kbd></span></div>
+          <div class="sc-row"><span>Rescan clip folders</span><span><kbd>Ctrl+R</kbd></span></div>
+          <div class="sc-row"><span>Save edited copy</span><span><kbd>Ctrl+S</kbd></span></div>
+          <div class="sc-row"><span>Multi-select clip card</span><span><kbd>Ctrl+Click</kbd></span></div>
+          <div class="sc-row"><span>Show this reference</span><span><kbd>?</kbd></span></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
   <script src="bridge.js"></script>
   <script src="library-state.js"></script>
   <script src="app.js"></script>
