@@ -2,6 +2,12 @@ name: Release Windows x64
 
 on:
   workflow_dispatch:
+    inputs:
+      require_signed:
+        description: 'Fail the build if Azure Artifact Signing credentials are not configured'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -18,6 +24,9 @@ jobs:
     name: Build & Package ReplayStrike (Windows x64)
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
       - name: Checkout repository
@@ -72,15 +81,10 @@ jobs:
         shell: pwsh
         run: npm run build
 
-      - name: Package ReplayStrike-windows-x64.zip and build-manifest.json
+      - name: Stage ReplayStrike release binaries
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
-          $version = $pkg.version
-          if (-not $version) { throw 'Could not read version from package.json' }
-
-          $commit = (git rev-parse HEAD).Trim()
           $releaseDir = 'src-tauri/target/release'
           $exeSource = Join-Path $releaseDir 'replaystrike.exe'
           if (-not (Test-Path -LiteralPath $exeSource)) {
@@ -92,9 +96,130 @@ jobs:
           Remove-Item -Recurse -Force $distDir -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
+          Copy-Item -LiteralPath $exeSource -Destination (Join-Path $stageDir 'replaystrike.exe')
+
+          $nsisSetup = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsisSetup) {
+            Copy-Item -LiteralPath $nsisSetup.FullName -Destination (Join-Path $distDir $nsisSetup.Name) -Force
+          }
+
+      - name: Check Windows signing configuration
+        id: sign_cfg
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT || secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT || secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ vars.AZURE_CERT_PROFILE || secrets.AZURE_CERT_PROFILE }}
+          REQUIRE_SIGNED: ${{ inputs.require_signed || github.event.inputs.require_signed }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $clientId = "$($env:AZURE_CLIENT_ID)".Trim()
+          $tenantId = "$($env:AZURE_TENANT_ID)".Trim()
+          $clientSecret = "$($env:AZURE_CLIENT_SECRET)".Trim()
+          $endpoint = "$($env:AZURE_SIGNING_ENDPOINT)".Trim()
+          $account = "$($env:AZURE_SIGNING_ACCOUNT)".Trim()
+          $profile = "$($env:AZURE_CERT_PROFILE)".Trim()
+          $requireSigned = ("$($env:REQUIRE_SIGNED)".Trim().ToLowerInvariant() -eq 'true')
+
+          $hasCore = (-not [string]::IsNullOrWhiteSpace($clientId)) -and
+                     (-not [string]::IsNullOrWhiteSpace($tenantId)) -and
+                     (-not [string]::IsNullOrWhiteSpace($endpoint)) -and
+                     (-not [string]::IsNullOrWhiteSpace($account)) -and
+                     (-not [string]::IsNullOrWhiteSpace($profile))
+
+          $enabled = if ($hasCore) { 'true' } else { 'false' }
+          $useOidc = if ($hasCore -and [string]::IsNullOrWhiteSpace($clientSecret)) { 'true' } else { 'false' }
+
+          "enabled=$enabled" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "use_oidc=$useOidc" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "endpoint=$endpoint" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "account=$account" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "profile=$profile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "SIGNING_ENABLED=$enabled" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          if ($enabled -eq 'true') {
+            $authMode = if ($useOidc -eq 'true') { 'OIDC' } else { 'Service Principal' }
+            Write-Host "Azure Artifact Signing enabled ($authMode): account=$account profile=$profile"
+          } elseif ($requireSigned) {
+            throw 'Azure Artifact Signing is required (require_signed=true), but signing credentials are not configured.'
+          } else {
+            Write-Output '::warning::Azure Artifact Signing not configured; building unsigned release artifacts.'
+          }
+
+      - name: Azure Login (OIDC)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+
+      - name: Sign staged Windows binaries (OIDC)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ steps.sign_cfg.outputs.endpoint }}
+          signing-account-name: ${{ steps.sign_cfg.outputs.account }}
+          certificate-profile-name: ${{ steps.sign_cfg.outputs.profile }}
+          files-folder: ${{ github.workspace }}/dist
+          files-folder-filter: 'exe,msi'
+          files-folder-recurse: true
+          file-digest: 'SHA256'
+          timestamp-rfc3161: 'http://timestamp.acs.microsoft.com'
+          timestamp-digest: 'SHA256'
+
+      - name: Sign staged Windows binaries (Service Principal)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc != 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ steps.sign_cfg.outputs.endpoint }}
+          signing-account-name: ${{ steps.sign_cfg.outputs.account }}
+          certificate-profile-name: ${{ steps.sign_cfg.outputs.profile }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          files-folder: ${{ github.workspace }}/dist
+          files-folder-filter: 'exe,msi'
+          files-folder-recurse: true
+          file-digest: 'SHA256'
+          timestamp-rfc3161: 'http://timestamp.acs.microsoft.com'
+          timestamp-digest: 'SHA256'
+
+      - name: Verify Authenticode signatures
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @(Get-ChildItem -LiteralPath 'dist' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') })
+          if ($targets.Count -eq 0) {
+            throw 'No staged .exe or .msi files found for Authenticode verification.'
+          }
+          foreach ($f in $targets) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            Write-Host "$($f.FullName): Status=$($sig.Status)"
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($f.FullName): $($sig.Status) ($($sig.StatusMessage))"
+            }
+          }
+
+      - name: Package ReplayStrike-windows-x64.zip and build-manifest.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $version = $pkg.version
+          if (-not $version) { throw 'Could not read version from package.json' }
+
+          $commit = (git rev-parse HEAD).Trim()
+          $distDir = 'dist'
+          $stageDir = Join-Path $distDir 'stage-ReplayStrike-windows-x64'
+
           # Top-level executable and sidecars required by PWDS Strike Launcher PortableZip
           # and src-tauri/src/{ffmpeg,analyze}.rs runtime discovery beside replaystrike.exe.
-          Copy-Item -LiteralPath $exeSource -Destination (Join-Path $stageDir 'replaystrike.exe')
           Copy-Item -LiteralPath 'src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe' -Destination (Join-Path $stageDir 'ffmpeg.exe')
           Copy-Item -LiteralPath 'src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe' -Destination (Join-Path $stageDir 'ffprobe.exe')
 
@@ -121,6 +246,7 @@ jobs:
           $zipName = 'ReplayStrike-windows-x64.zip'
           $zipPath = Join-Path $distDir $zipName
           $builtAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+          $signed = ($env:SIGNING_ENABLED -eq 'true')
 
           $innerManifest = [ordered]@{
             id          = 'replaystrike'
@@ -131,6 +257,7 @@ jobs:
             target      = $env:TARGET
             binary_name = 'replaystrike.exe'
             artifact    = $zipName
+            signed      = $signed
             built_at    = $builtAtUtc
             binaries    = $binaries
           }
@@ -142,15 +269,13 @@ jobs:
           $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $zipSize = (Get-Item -LiteralPath $zipPath).Length
 
-          $nsisSetup = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $destInstaller = Get-ChildItem -Path (Join-Path $distDir '*-setup.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
           $installerEntry = $null
-          if ($nsisSetup) {
-            $destInstaller = Join-Path $distDir $nsisSetup.Name
-            Copy-Item -LiteralPath $nsisSetup.FullName -Destination $destInstaller -Force
+          if ($destInstaller) {
             $installerEntry = [ordered]@{
-              name   = $nsisSetup.Name
-              size   = $nsisSetup.Length
-              sha256 = (Get-FileHash -LiteralPath $destInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+              name   = $destInstaller.Name
+              size   = $destInstaller.Length
+              sha256 = (Get-FileHash -LiteralPath $destInstaller.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             }
           }
 
@@ -165,6 +290,7 @@ jobs:
             artifact    = $zipName
             sha256      = $zipHash
             size        = $zipSize
+            signed      = $signed
             built_at    = $builtAtUtc
             installer   = $installerEntry
             binaries    = $binaries
