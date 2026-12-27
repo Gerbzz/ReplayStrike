@@ -1,0 +1,16 @@
+{
+  "app": "ReplayStrike",
+  "asset": "assets/branding/ReplayStrike.png",
+  "method": "Approved v2 instant-recognition PWDS Strike logo (polished transparent-corner 512x512 RGBA PNG and 7-size Windows ICO).",
+  "dimensions": [
+    512,
+    512
+  ],
+  "mode": "RGBA",
+  "sha256": "30183f3a01ffbbe0f526c2047a241edb1d4367cf9f0ad5203cb1394a282823a6",
+  "git_blob_sha": "b9137a54c05d36780a93dcd100b27bc8034ec28b",
+  "decoded_rgba_sha256": "84db2857c898e4ce19bfecf002bda9fb25556b4f502b37936a97b7e7bbe10273",
+  "ico_sha256": "11d9f8699ff8de2250b55aecda79f3a3d449cf9ca4e138dba6ed9793e791c4b8",
+  "icns_sha256": "4b3bf43f90d0bb4f144cb097315d1945bceb8d622f630febac8857e2980771f3",
+  "previous_build_icon_sha256": "bbb1658dd75a7295da48e28faa6d874f51089eb997bed399d8a826e912afee6d"
+}
