@@ -1,135 +1,155 @@
 <p align="center">
-  <img src="build/icon.png" alt="ReplayStrike logo" width="160" height="160">
+  <a href="https://gerbzz.github.io/ReplayStrike/"><strong>ReplayStrike website</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Gerbzz/ReplayStrike/releases/latest">Windows download</a>
+  &nbsp; · &nbsp; <a href="https://gerbzz.github.io/ReplayStrike/#ch-timeline">Gallery</a>
 </p>
 
 <p align="center">
-  <a href="https://prowebdevsolutions.com"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/PWDS-logo-orange.svg">
-    <img src="assets/branding/PWDS-logo.png" alt="PWDS company logo" width="120">
-  </picture></a>
+  <img src="build/icon.png" alt="ReplayStrike logo" width="144" height="144">
 </p>
-<p align="center"><strong>Published by PWDS</strong></p>
 
 <h1 align="center">ReplayStrike</h1>
 
-**Give your best moments a second look.**
+<p align="center">
+  <strong>Give your best moments a second look.</strong><br/>
+  Gather existing Windows game recordings into a personal Dark-Studio library, trim and style clips non-destructively, detect hype moments offline, and share in seconds.
+</p>
 
-ReplayStrike gathers existing game recordings from common Windows clip folders into a personal library. Trim and style a favorite, combine clips into a reel, or prepare a file or link to share while keeping the original recordings intact.
+<p align="center">
+  Tauri 2 + Rust &nbsp; · &nbsp; Windows 10/11 x64 &nbsp; · &nbsp; <a href="package.json">MIT license</a> &nbsp; · &nbsp; <a href="https://github.com/Gerbzz/ReplayStrike/actions/workflows/release-windows.yml">Windows builds</a> &nbsp; · &nbsp; <a href="PROJECT.md">Architecture</a>
+</p>
+
+<p align="center">
+  <a href="https://gerbzz.github.io/ReplayStrike/"><img src="docs/assets/replaystrike-studio.png" width="100%" alt="ReplayStrike 3-pane Dark-Studio workspace displaying a synthetic clip, waveform timeline, color looks, and share dock" /></a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/replaystrike-overview.svg" alt="Gather clips automatically, trim and style non-destructively, and share fast to Discord, Streamable, or YouTube." width="100%" />
+</p>
+
+## Quick start
+
+1. Download the [latest Windows release](https://github.com/Gerbzz/ReplayStrike/releases/latest) — either the portable archive (`ReplayStrike-windows-x64.zip` with `replaystrike.exe` and bundled FFmpeg/Whisper sidecars) or the per-user installer (`ReplayStrike_0.3.0_x64-setup.exe`).
+2. Launch **ReplayStrike**. It automatically checks common Windows clip folders (**NVIDIA ShadowPlay/App**, **NVIDIA Highlights**, **Xbox Game Bar**, **AMD ReLive**, **Medal**, **Outplayed**, and **Videos**) plus any custom folders you add in **Folders & accounts**.
+3. Open a clip in the docked stage: press <kbd>I</kbd> / <kbd>O</kbd> to trim, <kbd>M</kbd> to mark a `0.5×` slow-mo peak, pick a color look or aspect framing (`16:9`, `9:16 Crop`, `9:16 Blur fit`, `1:1 Square`), and share directly from the pinned dock.
+4. Click **Find hype moments** for local **whisper.cpp** speech transcription + loudness-peak scoring, or select multiple clips (`Ctrl+Click`) to build a **Highlight reel** or **Auto montage**.
+
+> **Non-destructive by design:** Your raw recordings are never modified in place. Saved edits, Discord renders, highlight reels, and auto montages write to `%USERPROFILE%\Videos\ReplayStrike` and appear under **My edits**.
+
+## Inside the workspace
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/replaystrike-hype.png"><img src="docs/assets/replaystrike-hype.png" width="100%" alt="ReplayStrike Hype and Script tab showing local Whisper transcription and ranked moment peaks" /></a>
+      <br/><strong>Local hype detection &amp; auto montage</strong><br/>
+      Transcribes clips locally with <code>whisper.cpp</code> (141 MB English model stored in <code>%APPDATA%\ReplayStrike\models</code>) and scores both callout phrases and RMS dB loudness jumps. Nothing is uploaded.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/replaystrike-framing.png"><img src="docs/assets/replaystrike-framing.png" width="100%" alt="ReplayStrike Theater mode showing 9:16 vertical crop safe-zone guide, Vibrant look, and 0.5x slow-mo indicator" /></a>
+      <br/><strong>Looks, aspect framing &amp; 0.5&times; slow-mo</strong><br/>
+      Preview <strong>Cinematic</strong>, <strong>Vibrant</strong>, or <strong>Noir</strong> grades, <code>9:16</code> / <code>1:1</code> safe guides, intro titles, music mixing, and half-speed time-warp live before rendering with FFmpeg.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/replaystrike-reel.png"><img src="docs/assets/replaystrike-reel.png" width="100%" alt="ReplayStrike Highlight reel builder modal with ordered clips, color look, aspect framing, opening title, and music bed" /></a>
+      <br/><strong>Highlight reels &amp; multi-clip montages</strong><br/>
+      Pick multiple clips to reorder and concatenate into a uniform 60fps highlight reel (untrimmed clips contribute their last 15 seconds) or let <strong>Auto montage</strong> stitch the strongest peaks chronologically.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/replaystrike-settings.png"><img src="docs/assets/replaystrike-settings.png" width="100%" alt="ReplayStrike Folders and accounts sheet showing auto-detected recorder folders and Windows Credential Manager Streamable login" /></a>
+      <br/><strong>Auto-detected sources &amp; fast sharing</strong><br/>
+      Compress to <strong>10, 50, or 500 MB</strong> and copy straight to the clipboard for Discord, stream uploads to <strong>Streamable</strong> (password encrypted in Windows Credential Manager), or prepare files for <strong>YouTube</strong>.
+    </td>
+  </tr>
+</table>
+
+*Workspace views above render ReplayStrike's `renderer/` Dark-Studio UI with synthetic demo clips. For the isolated Windows native WebView2 CI baseline capture (`15 October 2026`), see [`assets/screenshots/replaystrike-native-current.png`](assets/screenshots/replaystrike-native-current.png) and [capture provenance and limits](docs/NATIVE_UI_PREVIEW.md).*
+
+### Controls & sharing at a glance
+
+| Control / Action | What it does |
+| --- | --- |
+| **Trim & Transport** | Drag timeline handles or press <kbd>I</kbd> / <kbd>O</kbd>; step ±1 frame with <kbd>,</kbd> / <kbd>.</kbd>; shuttle ±5s with <kbd>J</kbd> / <kbd>L</kbd>; toggle Studio / Library / Theater with <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> |
+| **Color Look &amp; Framing** | **Cinematic** (grade, vignette, 11% letterbox), **Vibrant**, or **Noir**; **16:9 Landscape**, **9:16 Crop**, **9:16 Blur fit**, or **1:1 Square** |
+| **Slow-Mo, Title &amp; Music** | Press <kbd>M</kbd> for a 1.5s half-speed window (`-0.6s` to `+0.9s`), add a 3s intro title overlay, smooth fades, and a mixed background music track |
+| **Copy for Discord** | Stream-copies if already under size, or encodes to **10, 50, or 500 MB** (with a corrective pass if needed) and copies the MP4 to the Windows clipboard |
+| **Upload to Streamable** | Streams multipart uploads with progress and copies the link (credentials stored in Windows Credential Manager; free-plan limits apply) |
+| **Send to YouTube** | Prepares the edited MP4, highlights it in Explorer, and opens YouTube Studio's upload page |
 
 ## Rust direction and migration status
 
 - **Target:** Develop a Rust-native replay and highlight application, extending the existing Rust backend and migrating remaining application logic while preserving clip-library, editing, and sharing workflows.
-- **Current implementation:** Published `main` uses a Rust/Tauri backend in [`src-tauri/`](src-tauri/) with an HTML/CSS/JavaScript interface in [`renderer/`](renderer/); FFmpeg and whisper.cpp are separate native components, not Rust implementations.
-- **Remaining migration:** The non-Rust interface and external media/speech components remain explicit migration boundaries. End-to-end editing/export, analysis, sharing, and clean-machine packaging need verification; the existing preview is not complete recording/replay product acceptance.
+- **Current implementation:** Published `main` uses a Rust/Tauri 2 backend in [`src-tauri/`](src-tauri/) with a zero-framework HTML/CSS/JavaScript Dark-Studio interface in [`renderer/`](renderer/); FFmpeg and `whisper.cpp` ship as native runtime sidecars rather than Rust rewrites.
+- **Validation & provenance:** Automated Windows release packaging (`ReplayStrike-windows-x64.zip`, `ReplayStrike_0.3.0_x64-setup.exe`, and `build-manifest.json` SHA-256 digests) is defined in [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml). See [capture provenance and limits](docs/NATIVE_UI_PREVIEW.md) for the recorded Oct 2026 isolated WebView2 preview run.
 
-## Current status
+## Development
 
-Windows source prototype. Clip scanning, edit/export, reel, local analysis, and sharing paths exist in source. The isolated preview work in [PR #1](https://github.com/Gerbzz/ReplayStrike/pull/1) merged on 16 October 2026. FFmpeg and the optional local speech engine are fetched separately; no verified installer is included.
+<details>
+<summary><strong>Workspace guide</strong> · Rust Tauri 2 backend &amp; Dark-Studio frontend</summary>
 
-## Screenshot
-
-![ReplayStrike native desktop library displaying one synthetic video clip](assets/screenshots/replaystrike-native-current.png)
-
-*Native Windows library preview captured on 15 October 2026 from the historical [PR #1 preview source](https://github.com/Gerbzz/ReplayStrike/pull/1). The card contains a generated six-second video, not a user's recording. [Capture provenance and limits](docs/NATIVE_UI_PREVIEW.md).*
-
-## Features
-
-- Find clips from common recorders and folders you add.
-- Trim, style, and combine clips into highlight reels.
-- Prepare exports for Discord, Streamable, or YouTube.
-
-### Finding things
-
-The sidebar splits the library three ways: **All clips** is your raw recordings, **My edits** is everything you saved, compressed for Discord, sent to YouTube or built as a reel (each labelled with how it was made), and **Shared links** is clips you uploaded to Streamable.
-
-### Make it pop
-
-Open a clip and use the panel on the right. The preview updates live, and every share button uses what you set.
-
-| Control | What it does |
+| Path | Responsibility |
 | --- | --- |
-| Trim | Drag the handles under the video, or press `I` / `O` at the playhead |
-| Look | Cinematic (grade, vignette, letterbox), Vibrant or Noir |
-| Shape | Landscape, Vertical crop, Vertical fit (blurred background) or Square |
-| Slow-mo | Press `M` at the big moment; about 1.5 seconds around it plays at half speed |
-| Title | Text shown for the first 3 seconds |
-| Music | Your own audio file, mixed under the game audio |
-| Fade | Fade in and out |
+| [`src-tauri/src/main.rs`](src-tauri/src/main.rs) | App lifecycle, single-instance guard, file-watcher debounce, asset-protocol scoping, and Tauri IPC commands |
+| [`src-tauri/src/ffmpeg.rs`](src-tauri/src/ffmpeg.rs) | `ffprobe` inspection, thumbnails, stream-copy fast trims, color/aspect/slow-mo/title/audio-mix filter graphs, target-MB encoding, and 60fps reel concatenation |
+| [`src-tauri/src/analyze.rs`](src-tauri/src/analyze.rs) | 16 kHz WAV extraction, RMS dB loudness &amp; onset scoring, local `whisper-cli.exe` transcription, and hype moment ranking |
+| [`src-tauri/src/detect.rs`](src-tauri/src/detect.rs) | Windows recorder folder discovery (NVIDIA ShadowPlay registry, Highlights, Game Bar, AMD ReLive, Medal, Outplayed, user folders) |
+| [`src-tauri/src/library.rs`](src-tauri/src/library.rs) | Recursive clip scanner (`.mp4`, `.mkv`, `.mov`, `.webm`, `.m4v`, `.avi`), game attribution, and deterministic cache keys |
+| [`src-tauri/src/streamable.rs`](src-tauri/src/streamable.rs) | Streaming multipart Streamable upload with byte progress and free-plan limit handling |
+| [`src-tauri/src/store.rs`](src-tauri/src/store.rs) | JSON persistence for watched folders, per-clip trims/slow-mo markers, export records, and shared links |
+| [`renderer/bridge.js`](renderer/bridge.js) | Narrow `window.replaystrike` IPC boundary wrapping Tauri `invoke`, `listen`, and `convertFileSrc` |
+| [`renderer/library-state.js`](renderer/library-state.js) | Pure testable library filtering, frame-accurate timecode math, pane clamping, and deterministic waveform synthesis |
+| [`renderer/index.html`](renderer/index.html) / [`renderer/app.css`](renderer/app.css) / [`renderer/app.js`](renderer/app.js) | Resizable 3-pane PWDS Dark-Studio UI, Canvas filmstrip/waveform timeline, live CSS stage preview, and modal sheets |
 
-Trim and slow-mo are remembered per clip.
+</details>
 
-### Highlight reels
+<details>
+<summary><strong>Build and verify on Windows</strong></summary>
 
-Hover a clip and tick the circle (or Ctrl+click) to select several, then **Create highlight reel**. Clips play in the order you picked them. Each uses its own trim and slow-mo; clips you have not trimmed contribute their last 15 seconds.
+Requires **Rust stable (`x86_64-pc-windows-msvc`)**, **Visual Studio C++ Build Tools**, **WebView2 Runtime**, and **Node.js 20+** (for the Tauri CLI and verification suites).
 
-### Sharing
+> **Windows build path note:** Keep the repository at a path without an apostrophe (for example `C:\Dev\ReplayStrike`). Tauri's Windows resource step fails with `RC2135: file not found` when the path contains one, and drive-letter mappings do not work around it.
 
-| Button | What it does | Plays inline in Discord |
-| --- | --- | --- |
-| Upload to Streamable | Uploads the edit and copies the link | Yes |
-| Copy for Discord | Compresses the edit to 10, 50 or 500 MB and copies the file, ready to paste | Yes |
-| Send to YouTube | Prepares the file and opens YouTube's upload page | Yes, once uploaded |
-
-Streamable needs an account (email and password, entered in **Folders & accounts**). Check its current upload limits and retention terms before sharing; the app can compress larger edits.
-
-The YouTube action prepares a file and opens the upload page; it does not upload directly.
-
-### Hype moments and auto montage
-
-Open a clip and press **Find hype moments**. ReplayStrike transcribes the clip on your PC and scores every moment from what is said (callouts, swearing, "no way", "oh my god") and from loudness spikes, so clips with no voice still get results. The best moments are listed with a quote, marked on the timeline, and **Auto highlight** trims to the top one with slow-mo on it. The transcript is under the list.
-
-Select one or more clips and press **Auto montage** to analyse them all, keep the strongest moments across them and join those into one video, in the order they happened.
-
-The speech model (about 141 MB) is downloaded the first time you use this and is kept in `%APPDATA%\ReplayStrike\models`. Nothing is uploaded; transcription runs locally with whisper.cpp. The model is English-only.
-
-## Build and install
-
-### Run from source
-
-ReplayStrike is a Tauri 2 app: a Rust backend in `src-tauri/` and a plain HTML/CSS/JS interface in `renderer/`. You need Rust, the Visual Studio C++ Build Tools and Node (only for the Tauri CLI).
-
-```bash
+```powershell
+# Install Tauri CLI
 npm install
+
+# Fetch bundled ffmpeg, ffprobe, and whisper.cpp sidecars into src-tauri/
 powershell -ExecutionPolicy Bypass -File scripts\fetch-binaries.ps1
+
+# Static UI, WCAG AA contrast, workflow, and manifest checks
+npm run check
+
+# Branding, library state, and release packaging unit tests
+npm test
+
+# Rust unit tests
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+# Run desktop dev build or build the per-user NSIS installer
 npm run dev
-```
-
-`fetch-binaries.ps1` downloads ffmpeg, ffprobe and the whisper.cpp speech engine that the app bundles; they are too large to keep in git.
-
-### Build the installer
-
-```bash
 npm run build
 ```
 
-The build is configured for a per-user NSIS installer at `src-tauri/target/release/bundle/nsis/ReplayStrike_0.3.0_x64-setup.exe` on 64-bit Windows 10/11. Its output was not verified in this publication pass. `npm run icons` regenerates the app icons from `build/icon.png`.
+`npm run icons` regenerates the app icons from `build/icon.png`. To verify a downloaded release archive, compare `Get-FileHash .\ReplayStrike-windows-x64.zip -Algorithm SHA256` against the `sha256` field in `build-manifest.json` from the same GitHub release.
 
-### Windows build path
-
-Keep the project at a path without an apostrophe (for example `C:\Dev\ReplayStrike`). Tauri's Windows resource step fails with `RC2135: file not found` when the path contains one, and drive-letter mappings do not work around it.
-
-## Repository layout
-
-| Path | What it holds |
-| --- | --- |
-| `src-tauri/src/main.rs` | App setup and every command the interface can call |
-| `src-tauri/src/ffmpeg.rs` | Probing, thumbnails, the effects filter graph, exports and reels |
-| `src-tauri/src/detect.rs` | Finding recorder folders (registry and known locations) |
-| `src-tauri/src/library.rs` | Scanning folders into clips |
-| `src-tauri/src/streamable.rs` | Streamable upload |
-| `src-tauri/src/store.rs` | JSON settings storage |
-| `renderer/bridge.js` | The only place the interface talks to Rust |
-
-## Validation status
-
-The [recorded Windows preview run](https://github.com/Gerbzz/ReplayStrike/actions/runs/38705051223) passed one isolated-source test and built a source-only native executable, with production packaging sidecars and speech resources omitted. That executable rendered the synthetic library preview above on the Office PC. The evidence verifies launch, isolated clip discovery, metadata/thumbnail generation, and the visible library state for that checkpoint.
-
-Editing, exports, speech analysis, sharing, installer packaging, and clean-machine operation were not verified by that preview. It is not a fresh end-to-end validation of current main. See [capture provenance and limits](docs/NATIVE_UI_PREVIEW.md).
+</details>
 
 ## Credits and licenses
 
+<p align="center">
+  <a href="https://prowebdevsolutions.com"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/PWDS-logo-orange.svg">
+    <img src="assets/branding/PWDS-logo.png" alt="PWDS company logo" width="110">
+  </picture></a>
+</p>
+<p align="center"><strong>Published by PWDS</strong></p>
+
 ReplayStrike credits Gerbzz as author in [package.json](package.json) and [Cargo.toml](src-tauri/Cargo.toml); both manifests declare MIT. This checkout has no standalone license file. The app uses Tauri, FFmpeg, and whisper.cpp; their own licenses and distribution obligations apply.
+
+Official Windows x64 builds run on GitHub-hosted runners via [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml) with optional Azure Artifact Signing and SHA-256 verification digests in `build-manifest.json`.
 
 ### PWDS publisher artwork
 
-The company mark in this masthead is the existing [official PWDS logo](https://github.com/Gerbzz/PWDS-Website/blob/main/public/prowebdevsolutions-logo.png), with the [official orange display asset](https://prowebdevsolutions.com/images/prowebdevsolutions-logo-orange.svg) for dark backgrounds. This is PWDS publisher artwork, not a ReplayStrike app logo.
+The company mark in this repository is the existing [official PWDS logo](https://github.com/Gerbzz/PWDS-Website/blob/main/public/prowebdevsolutions-logo.png), with the [official orange display asset](https://prowebdevsolutions.com/images/prowebdevsolutions-logo-orange.svg) for dark backgrounds. This is PWDS publisher artwork, not a ReplayStrike app logo.
