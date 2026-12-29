@@ -124,7 +124,8 @@ npm run check
 # Branding, library state, and release packaging unit tests
 npm test
 
-# Rust unit tests
+# Rust unit tests (set TAURI_CONFIG on clean checkouts without pre-fetched sidecars)
+$env:TAURI_CONFIG = '{"bundle":{"externalBin":[],"resources":null}}'
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 
 # Run desktop dev build or build the per-user NSIS installer

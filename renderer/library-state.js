@@ -22,7 +22,7 @@ const LibraryState = {
     return Math.min(max, Math.max(min, Math.round(num)));
   },
 
-  clampPaneWidths(sidebar, inspector, viewportWidth, mode = 'studio', minCenter = 390) {
+  clampPaneWidths(sidebar, inspector, viewportWidth, mode = 'studio', minCenter = 460) {
     let side = this.clampSize(sidebar, 184, 340, 228);
     let insp = this.clampSize(inspector, 296, 460, 344);
     const vw = Number(viewportWidth);
@@ -36,9 +36,19 @@ const LibraryState = {
     const maxCombined = Math.max(456, vw - minCenter - 10);
     if (side + insp > maxCombined) {
       let overflow = side + insp - maxCombined;
-      const reduceInsp = Math.min(overflow, Math.max(0, insp - 280));
+      const reduceInsp = Math.min(overflow, Math.max(0, insp - 296));
       insp -= reduceInsp;
       overflow -= reduceInsp;
+      if (overflow > 0) {
+        const reduceSide = Math.min(overflow, Math.max(0, side - 184));
+        side -= reduceSide;
+        overflow -= reduceSide;
+      }
+      if (overflow > 0) {
+        const extraInsp = Math.min(overflow, Math.max(0, insp - 280));
+        insp -= extraInsp;
+        overflow -= extraInsp;
+      }
       if (overflow > 0) {
         side = Math.max(176, side - overflow);
       }
@@ -54,7 +64,7 @@ const LibraryState = {
     return Math.min(base, available);
   },
 
-  fmtTimecode(seconds, precise = false) {
+  fmtTimecode(seconds, precise = false, compactMinutes = false) {
     const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
     const totalWhole = precise ? Math.floor(safe) : Math.round(safe);
     const hours = Math.floor(totalWhole / 3600);
@@ -62,10 +72,43 @@ const LibraryState = {
     const secs = String(totalWhole % 60).padStart(2, '0');
     const base = hours
       ? `${hours}:${String(mins).padStart(2, '0')}:${secs}`
-      : `${precise ? String(mins).padStart(2, '0') : mins}:${secs}`;
+      : `${precise && !compactMinutes ? String(mins).padStart(2, '0') : mins}:${secs}`;
     if (!precise) return base;
     const tenths = Math.min(9, Math.floor((safe - Math.floor(safe)) * 10 + 1e-6));
     return `${base}.${tenths}`;
+  },
+
+  /**
+   * Builds evenly spaced timeline ruler ticks with zero duplicate labels on short clips.
+   */
+  buildRulerTicks(duration) {
+    const d = Number(duration);
+    if (!Number.isFinite(d) || d <= 0) return [];
+    const useTenths = d < 3;
+    const steps = useTenths ? 4 : Math.max(2, Math.min(5, Math.round(d)));
+    const marks = [];
+    for (let i = 0; i <= steps; i++) {
+      const pct = (i / steps) * 100;
+      const t = (d * i) / steps;
+      const label = useTenths ? this.fmtTimecode(t, true, true) : this.fmtTimecode(t, false);
+      if (marks.length && marks[marks.length - 1].label === label) continue;
+      marks.push({ pct, label });
+    }
+    return marks;
+  },
+
+  /**
+   * Keeps the Share & Export dock summary compact (max 3 tokens + '+N' overflow)
+   * so it never clips with a dangling separator at default inspector width.
+   */
+  formatExportSummary(parts, maxTokens = 3) {
+    const clean = (Array.isArray(parts) ? parts : []).filter(Boolean);
+    if (!clean.length) return { text: 'Whole clip', full: 'Whole clip' };
+    const full = clean.join(' · ');
+    if (clean.length <= maxTokens) return { text: full, full };
+    const shown = clean.slice(0, Math.max(1, maxTokens - 1));
+    const remaining = clean.length - shown.length;
+    return { text: `${shown.join(' · ')} · +${remaining}`, full };
   },
 
   stepFrameTime(currentTime, duration, fps, deltaFrames) {

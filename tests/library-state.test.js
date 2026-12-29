@@ -114,6 +114,10 @@ test('clampPaneWidths and clampStageHeight protect usability at minimum 980x640 
   const roomy = LibraryState.clampPaneWidths(228, 344, 1400, 'studio');
   assert.deepEqual(roomy, { sidebar: 228, inspector: 344 });
 
+  const compactDefault = LibraryState.clampPaneWidths(228, 344, 980, 'studio');
+  assert.ok(980 - compactDefault.sidebar - compactDefault.inspector - 10 >= 460, '980px studio reserves >=460px for center stage');
+  assert.ok(compactDefault.sidebar >= 184 && compactDefault.inspector >= 296);
+
   const narrow = LibraryState.clampPaneWidths(340, 460, 980, 'studio', 390);
   assert.ok(narrow.sidebar + narrow.inspector + 10 + 390 <= 980);
   assert.ok(narrow.sidebar >= 176);
@@ -124,6 +128,22 @@ test('clampPaneWidths and clampStageHeight protect usability at minimum 980x640 
 
   const minHeightStage = LibraryState.clampStageHeight(520, 640, 'studio');
   assert.ok(minHeightStage <= 364, `stage height ${minHeightStage} must leave room for bin pane at 640px height`);
+});
+
+test('buildRulerTicks avoids duplicate labels on short clips and formatExportSummary prevents dangling separators', () => {
+  const short4s = LibraryState.buildRulerTicks(4.0).map((t) => t.label);
+  assert.equal(new Set(short4s).size, short4s.length, `Duplicate ticks on 4s clip: ${short4s.join(', ')}`);
+  assert.deepEqual(short4s, ['0:00', '0:01', '0:02', '0:03', '0:04']);
+
+  const veryShort = LibraryState.buildRulerTicks(1.6).map((t) => t.label);
+  assert.equal(new Set(veryShort).size, veryShort.length, `Duplicate ticks on 1.6s clip: ${veryShort.join(', ')}`);
+
+  const sumShort = LibraryState.formatExportSummary(['0:07 trim', 'Cinematic', '0.5×'], 3);
+  assert.equal(sumShort.text, '0:07 trim · Cinematic · 0.5×');
+
+  const sumLong = LibraryState.formatExportSummary(['0:07 trim', 'Cinematic', '9:16', '0.5×', 'Music'], 3);
+  assert.equal(sumLong.text, '0:07 trim · Cinematic · +3');
+  assert.equal(sumLong.full, '0:07 trim · Cinematic · 9:16 · 0.5× · Music');
 });
 
 test('undo/redo history stack supports snapshot push, undo, redo, and dedupe', () => {

@@ -676,6 +676,24 @@ pub async fn make_reel(
     result
 }
 
+/// Computes per-segment FX for `build_reel`.
+/// When no background music track is attached, per-segment `game_vol` is applied
+/// during segment rendering so `#reelVol` attenuates reel audio cleanly (concat
+/// uses `-c copy`). When a music track IS attached, `fx.vol()` is applied once
+/// during the concat mix so gain is never applied twice.
+pub fn reel_segment_fx(fx: &Fx, is_first: bool, moment: Option<f64>) -> Fx {
+    Fx {
+        style: fx.style.clone(),
+        format: fx.format.clone(),
+        fades: true,
+        title: if is_first { fx.title.clone() } else { String::new() },
+        moment,
+        game_vol: if fx.music.is_none() { fx.game_vol } else { None },
+        uniform: true,
+        ..Fx::default()
+    }
+}
+
 async fn build_reel(
     segments: &[Segment],
     fx: &Fx,
@@ -691,15 +709,7 @@ async fn build_reel(
         if is_cancelled(&cancel) {
             return Err("CANCELLED".into());
         }
-        let seg_fx = Fx {
-            style: fx.style.clone(),
-            format: fx.format.clone(),
-            fades: true,
-            title: if i == 0 { fx.title.clone() } else { String::new() },
-            moment: seg.moment,
-            uniform: true,
-            ..Fx::default()
-        };
+        let seg_fx = reel_segment_fx(fx, i == 0, seg.moment);
         let name = format!("seg{i}.mp4");
         let step = move |p: f64| on((i as f64 + p) / count * 0.94);
         let out = export_clip(
@@ -750,7 +760,7 @@ async fn build_reel(
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_title, encode_settings, pcm_s16le_to_peaks, slow_window};
+    use super::{build_graph, clean_title, encode_settings, pcm_s16le_to_peaks, reel_segment_fx, slow_window, Fx, Meta};
 
     #[test]
     fn pcm_waveform_distinguishes_silence_from_loud_transients() {
@@ -778,5 +788,24 @@ mod tests {
         let enc = encode_settings(10.0, 30.0, 1080);
         assert!(enc.video_k >= 80);
         assert!(enc.height <= 1080);
+    }
+
+    #[test]
+    fn reel_game_vol_attenuates_audio_without_music_and_avoids_double_gain_with_music() {
+        let meta = Meta { duration: 10.0, width: 1280, height: 720, fps: 60, codec: "h264".into(), audio_tracks: 1 };
+
+        // Without music: seg_fx carries game_vol so FFmpeg applies volume=0.35 cleanly
+        let no_music = Fx { game_vol: Some(0.35), ..Fx::default() }.normalized();
+        let seg_no_music = reel_segment_fx(&no_music, true, None).normalized();
+        assert_eq!(seg_no_music.game_vol, Some(0.35));
+        let graph_no_music = build_graph(&meta, 5.0, 5.0, None, &seg_no_music, 720, 60, None);
+        assert!(graph_no_music.contains("volume=0.35"), "expected volume=0.35 in graph: {graph_no_music}");
+
+        // With music: seg_fx leaves game_vol unset (1.0) because concat applies fx.vol() once during mix
+        let with_music = Fx { music: Some("C:\\music.wav".into()), game_vol: Some(0.4), ..Fx::default() }.normalized();
+        let seg_with_music = reel_segment_fx(&with_music, false, None).normalized();
+        assert_eq!(seg_with_music.game_vol, Some(1.0));
+        let graph_with_music = build_graph(&meta, 5.0, 5.0, None, &seg_with_music, 720, 60, None);
+        assert!(!graph_with_music.contains("volume=0.4"), "must not apply volume twice when music is attached");
     }
 }

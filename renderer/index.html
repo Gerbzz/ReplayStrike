@@ -160,7 +160,7 @@
             <div class="trim-ruler" id="trimRuler" aria-hidden="true"></div>
             <span class="waveform-meta" id="waveformMeta"></span>
           </div>
-          <div class="trim" id="trim" role="slider" aria-label="Clip playhead scrubber" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="00:00.0" tabindex="0">
+          <div class="trim" id="trim" role="group" aria-label="Clip timeline and trim range">
             <canvas class="trim-canvas" id="trimCanvas" aria-hidden="true"></canvas>
             <div class="trim-dim trim-dim-l" id="trimDimL"></div>
             <div class="trim-dim trim-dim-r" id="trimDimR"></div>
@@ -168,7 +168,7 @@
             <div class="trim-slow-span" id="trimSlowSpan" hidden></div>
             <div class="trim-hype" id="trimHype"></div>
             <div class="trim-moment" id="trimMoment" title="Slow-mo peak (M)" hidden></div>
-            <div class="trim-head" id="trimHead"></div>
+            <div class="trim-head" id="trimHead" role="slider" tabindex="0" aria-label="Playhead position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="00:00.0" title="Use Left/Right arrows to scrub playhead"></div>
             <div class="trim-handle trim-handle-l" id="trimStart" data-edge="0" role="slider" tabindex="0" aria-label="Trim In point" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="00:00.0" title="Drag or use Left/Right arrows to adjust In point (I)"></div>
             <div class="trim-handle trim-handle-r" id="trimEnd" data-edge="1" role="slider" tabindex="0" aria-label="Trim Out point" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="00:00.0" title="Drag or use Left/Right arrows to adjust Out point (O)"></div>
           </div>
@@ -382,11 +382,11 @@
           <div class="hype-list" id="hypeList"></div>
 
           <details class="transcript" id="transcript" open hidden>
-            <summary>
-              <span>Timestamped transcript</span>
+            <summary>Timestamped transcript</summary>
+            <div class="transcript-tools">
+              <input type="search" id="transcriptSearch" class="transcript-search" placeholder="Filter transcript lines…" aria-label="Filter transcript">
               <button type="button" class="btn ghost tiny" id="copyTranscript">Copy</button>
-            </summary>
-            <input type="search" id="transcriptSearch" class="transcript-search" placeholder="Filter transcript lines…" aria-label="Filter transcript">
+            </div>
             <div id="transcriptLines"></div>
           </details>
         </section>
@@ -498,6 +498,7 @@
 
       <div class="field-label">Opening title</div>
       <input type="text" id="reelTitle" maxlength="60" placeholder="Shown during the opening 3 seconds">
+      <p class="field-hint" id="reelTitleHint" hidden></p>
 
       <div class="field-label">Music bed</div>
       <div class="inline">

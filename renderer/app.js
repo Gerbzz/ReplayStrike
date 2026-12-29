@@ -249,8 +249,10 @@ function chipGroup(containerId, options, fx, key, onChange) {
 /* ---------- dialog accessibility (backdrop click + focus return) ---------- */
 
 function openSheet(dialogEl, triggerEl) {
-  dialogTriggers.set(dialogEl, triggerEl || document.activeElement);
-  if (!dialogEl.open) dialogEl.showModal();
+  if (!dialogEl.open) {
+    dialogTriggers.set(dialogEl, triggerEl || document.activeElement);
+    dialogEl.showModal();
+  }
 }
 
 function wireDialog(dialogEl, canDismiss) {
@@ -597,17 +599,28 @@ function attachHoverPreview(card, clip) {
   card.addEventListener('click', stop);
 }
 
-// Right-click context menu for clip cards
+// Right-click context menu for clip cards (with full Arrow/Home/End/Escape keyboard nav)
 let ctxClip = null;
+let ctxTrigger = null;
 const ctxMenu = $('clipContextMenu');
 
-function closeContextMenu() {
+function closeContextMenu(restoreFocus = false) {
+  const opener = ctxTrigger;
   ctxClip = null;
+  ctxTrigger = null;
   ctxMenu.hidden = true;
+  if (restoreFocus && opener && typeof opener.focus === 'function' && opener.isConnected) {
+    opener.focus();
+  }
 }
 
-function openContextMenu(clip, x, y) {
+function openContextMenu(clip, x, y, triggerEl) {
   ctxClip = clip;
+  ctxTrigger = triggerEl || document.activeElement;
+  const discordItem = ctxMenu.querySelector('[data-ctx="discord"]');
+  if (discordItem) {
+    discordItem.textContent = `Copy for Discord (${$('discordSize').value} MB)`;
+  }
   ctxMenu.hidden = false;
   const rect = ctxMenu.getBoundingClientRect();
   const left = Math.min(window.innerWidth - rect.width - 8, Math.max(8, x));
@@ -617,6 +630,35 @@ function openContextMenu(clip, x, y) {
   const first = ctxMenu.querySelector('.ctx-item');
   if (first) first.focus();
 }
+
+ctxMenu.addEventListener('keydown', (ev) => {
+  const items = [...ctxMenu.querySelectorAll('.ctx-item')];
+  if (!items.length) return;
+  const idx = items.indexOf(document.activeElement);
+  if (ev.key === 'ArrowDown') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    items[(idx + 1) % items.length].focus();
+  } else if (ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    items[(idx - 1 + items.length) % items.length].focus();
+  } else if (ev.key === 'Home') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    items[0].focus();
+  } else if (ev.key === 'End') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    items[items.length - 1].focus();
+  } else if (ev.key === 'Tab') {
+    closeContextMenu(false);
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeContextMenu(true);
+  }
+});
 
 ctxMenu.addEventListener('click', async (ev) => {
   const item = ev.target.closest('.ctx-item');
@@ -655,10 +697,10 @@ ctxMenu.addEventListener('click', async (ev) => {
 });
 
 document.addEventListener('click', (ev) => {
-  if (!ctxMenu.hidden && !ctxMenu.contains(ev.target)) closeContextMenu();
+  if (!ctxMenu.hidden && !ctxMenu.contains(ev.target)) closeContextMenu(false);
 });
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !ctxMenu.hidden) closeContextMenu();
+  if (ev.key === 'Escape' && !ctxMenu.hidden) closeContextMenu(true);
 });
 
 function toggleSelected(clip) {
@@ -747,7 +789,7 @@ function renderGrid() {
     });
     card.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
-      openContextMenu(clip, ev.clientX, ev.clientY);
+      openContextMenu(clip, ev.clientX, ev.clientY, card);
     });
     card.addEventListener('keydown', (ev) => {
       LibraryState.handleCardKeydown(
@@ -1184,19 +1226,16 @@ function renderClipDetails(clip) {
 
 function renderRuler(duration) {
   const box = $('trimRuler');
-  if (!duration || duration <= 0) {
+  const ticks = LibraryState.buildRulerTicks(duration);
+  if (!ticks.length) {
     box.replaceChildren();
     return;
   }
-  const steps = 5;
-  const marks = [];
-  for (let i = 0; i <= steps; i++) {
-    const pct = (i / steps) * 100;
-    const t = (duration * i) / steps;
-    const s = el('span', null, fmtDur(t));
+  const marks = ticks.map(({ pct, label }) => {
+    const s = el('span', null, label);
     s.style.left = `${pct}%`;
-    marks.push(s);
-  }
+    return s;
+  });
   box.replaceChildren(...marks);
 }
 
@@ -1267,8 +1306,10 @@ function layoutFrame() {
 }
 
 function updateExportSummaryTag() {
+  const tag = $('exportSummaryTag');
   if (!state.current) {
-    $('exportSummaryTag').textContent = 'No clip selected';
+    tag.textContent = 'No clip selected';
+    tag.title = '';
     return;
   }
   const d = state.duration || 0;
@@ -1284,7 +1325,9 @@ function updateExportSummaryTag() {
   }
   if (state.fx.moment != null) parts.push('0.5×');
   if (state.fx.music) parts.push('Music');
-  $('exportSummaryTag').textContent = parts.join(' · ');
+  const summary = LibraryState.formatExportSummary(parts, 3);
+  tag.textContent = summary.text;
+  tag.title = summary.full;
 }
 
 function updateShareCtaHierarchy() {
@@ -1418,7 +1461,7 @@ function drawTimelineCanvas() {
       ctx.fillRect(x, midY - upH, barW, upH + downH);
     }
   } else {
-    // Honest flat baseline when silent (audioTracks === 0) or while real PCM is extracting
+    // Honest flat baseline when silent (audioTracks === 0 or digital silence) or while PCM is extracting
     ctx.fillStyle = 'rgba(147, 160, 184, 0.28)';
     ctx.fillRect(4, Math.round(midY), Math.max(0, w - 8), 1);
     if (activeWaveform.status === 'ready' && activeWaveform.silent) {
@@ -1426,7 +1469,7 @@ function drawTimelineCanvas() {
       ctx.font = '600 11px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('No audio track', w / 2, h * 0.42);
+      ctx.fillText(activeWaveform.audioTracks > 0 ? 'Silent audio' : 'No audio track', w / 2, h * 0.42);
     }
   }
 
@@ -1486,10 +1529,18 @@ function loadClipTimelineMedia(clip) {
       .catch(() => {});
   }
 
+  const fmtWaveformMeta = (entry) => {
+    if (entry.silent) {
+      return entry.audioTracks > 0 ? 'Silent audio' : 'No audio track';
+    }
+    const tracks = entry.audioTracks || 1;
+    return `Real PCM · ${tracks} track${tracks === 1 ? '' : 's'}`;
+  };
+
   // Real FFmpeg PCM waveform extraction (cached by clip.key)
   if (clip.meta && clip.meta.audioTracks === 0) {
     activeWaveform = { status: 'ready', peaks: [], audioTracks: 0, silent: true };
-    $('waveformMeta').textContent = 'Silent clip';
+    $('waveformMeta').textContent = fmtWaveformMeta(activeWaveform);
     drawTimelineCanvas();
     return;
   }
@@ -1497,9 +1548,7 @@ function loadClipTimelineMedia(clip) {
   const cachedWave = waveformCache.get(clip.key);
   if (cachedWave) {
     activeWaveform = { status: 'ready', ...cachedWave };
-    $('waveformMeta').textContent = cachedWave.silent
-      ? 'Silent clip'
-      : `Real PCM · ${cachedWave.audioTracks || 1} ch`;
+    $('waveformMeta').textContent = fmtWaveformMeta(cachedWave);
     drawTimelineCanvas();
     return;
   }
@@ -1524,9 +1573,7 @@ function loadClipTimelineMedia(clip) {
         waveformCache.set(clip.key, entry);
         if (token === mediaLoadToken) {
           activeWaveform = { status: 'ready', ...entry };
-          $('waveformMeta').textContent = entry.silent
-            ? 'Silent clip'
-            : `Real PCM · ${entry.audioTracks || 1} track${entry.audioTracks === 1 ? '' : 's'}`;
+          $('waveformMeta').textContent = fmtWaveformMeta(entry);
           drawTimelineCanvas();
         }
       })
@@ -1549,8 +1596,8 @@ function syncTrimAria() {
   const endPct = Math.round((b / d) * 100);
   const headPct = Math.round((state.playhead / d) * 100);
 
-  $('trim').setAttribute('aria-valuenow', String(headPct));
-  $('trim').setAttribute('aria-valuetext', `${fmtPrecise(state.playhead)} of ${fmtPrecise(state.duration)}`);
+  $('trimHead').setAttribute('aria-valuenow', String(headPct));
+  $('trimHead').setAttribute('aria-valuetext', `${fmtPrecise(state.playhead)} of ${fmtPrecise(state.duration)}`);
   $('trimStart').setAttribute('aria-valuenow', String(startPct));
   $('trimStart').setAttribute('aria-valuetext', `Trim In ${fmtPrecise(a)}`);
   $('trimEnd').setAttribute('aria-valuenow', String(endPct));
@@ -1601,9 +1648,14 @@ function renderTrim() {
 
   $('slowActiveBar').hidden = m == null;
   if (m != null) {
-    $('slowActiveText').textContent = sw
-      ? `0.5× slow-mo ${fmtPrecise(sw[0])}–${fmtPrecise(sw[1])}`
-      : `0.5× peak at ${fmtPrecise(m)}`;
+    const compact = (sec) => LibraryState.fmtTimecode(sec, true, true);
+    const label = sw
+      ? `0.5× ${compact(sw[0])}–${compact(sw[1])}`
+      : `0.5× at ${compact(m)}`;
+    $('slowActiveText').textContent = label;
+    $('slowActiveText').title = sw
+      ? `0.5× slow-motion window from ${fmtPrecise(sw[0])} to ${fmtPrecise(sw[1])}`
+      : `0.5× slow-motion peak at ${fmtPrecise(m)}`;
   }
 
   $('fxMomentQuick').classList.toggle('toggle-pill', m != null);
@@ -2043,8 +2095,8 @@ trimBar.addEventListener('pointerup', () => {
   dragEdge = null;
 });
 
-trimBar.addEventListener('keydown', (ev) => {
-  if (ev.target !== trimBar || !state.duration) return;
+$('trimHead').addEventListener('keydown', (ev) => {
+  if (!state.duration) return;
   const fps = (state.current && state.current.meta && state.current.meta.fps) || 60;
   const step = ev.altKey ? 1 / fps : ev.shiftKey ? 5 : 1;
   if (ev.key === 'ArrowLeft') {
@@ -2432,7 +2484,11 @@ $('discord').addEventListener('click', () => {
 $('upYouTube').addEventListener('click', () =>
   runJob(
     'Preparing YouTube file…',
-    api.uploadYouTube,
+    async (job) => {
+      const out = await api.uploadYouTube(job);
+      await rescan();
+      return out;
+    },
     () => 'YouTube Studio upload opened. Drag the highlighted clip from Explorer onto the browser tab.'
   )
 );
@@ -2575,6 +2631,17 @@ function renderReelItems(reelSeconds) {
     : `${picked.length} clips · approx. ${fmtDur(totalEst)} combined`;
 }
 
+function updateReelTitleHint() {
+  const { stripped } = LibraryState.sanitizeTitle(state.reelFx.title);
+  const hint = $('reelTitleHint');
+  if (stripped.length > 0) {
+    hint.textContent = `Unsupported characters (${stripped.join(' ')}) are omitted in the exported opening title.`;
+    hint.hidden = false;
+  } else {
+    hint.hidden = true;
+  }
+}
+
 async function openReelDialog(mode, triggerEl) {
   state.reelMode = mode;
   const montage = mode === 'montage';
@@ -2599,15 +2666,21 @@ async function openReelDialog(mode, triggerEl) {
   renderReelStyle();
   renderReelFormat();
   $('reelTitle').value = state.reelFx.title;
+  updateReelTitleHint();
   renderReelMusic();
   setReelStatus(null);
   $('reelGo').disabled = false;
+  $('closeReel').disabled = false;
+  $('cancelReel').disabled = false;
   openSheet($('reel'), triggerEl);
 }
 
 $('makeReel').addEventListener('click', () => openReelDialog('reel', $('makeReel')));
 $('makeMontage').addEventListener('click', () => openReelDialog('montage', $('makeMontage')));
-$('reelTitle').addEventListener('input', (ev) => (state.reelFx.title = ev.target.value));
+$('reelTitle').addEventListener('input', (ev) => {
+  state.reelFx.title = ev.target.value;
+  updateReelTitleHint();
+});
 $('reelVol').addEventListener('input', (ev) => {
   state.reelFx.gameVol = Number(ev.target.value) / 100;
   $('reelVolOut').textContent = `${ev.target.value}%`;
@@ -2649,6 +2722,8 @@ $('reelGo').addEventListener('click', async () => {
   state.busy = true;
   state.onProgress = (stage, pct) => setReelStatus('run', `${stage}… ${Math.round(pct * 100)}%`, pct);
   $('reelGo').disabled = true;
+  $('closeReel').disabled = true;
+  $('cancelReel').disabled = true;
   const montage = state.reelMode === 'montage';
   setReelStatus('run', montage ? 'Analysing clips…' : 'Rendering segments…', 0);
   try {
@@ -2680,6 +2755,8 @@ $('reelGo').addEventListener('click', async () => {
   } finally {
     state.jobId = null;
     state.busy = false;
+    $('closeReel').disabled = false;
+    $('cancelReel').disabled = false;
   }
 });
 
@@ -2710,6 +2787,7 @@ async function openSettings(notice, triggerEl) {
   $('exportNote').title = s.exportDir;
   $('loginNotice').hidden = !notice;
   $('loginNotice').textContent = notice || '';
+  $('forgetLogin').disabled = !Boolean(s.email || s.hasPassword);
   renderSources();
   openSheet($('settings'), triggerEl);
 }
@@ -2795,7 +2873,11 @@ $('emptyAdd').addEventListener('click', addFolder);
 
 $('winMin').addEventListener('click', () => api.minimize());
 $('winMax').addEventListener('click', () => api.toggleMaximize());
-$('winClose').addEventListener('click', () => api.close());
+$('winClose').addEventListener('click', () => {
+  flushPendingEdit();
+  api.close();
+});
+window.addEventListener('beforeunload', flushPendingEdit);
 $('titlebar').addEventListener('dblclick', (ev) => {
   if (ev.target.hasAttribute('data-tauri-drag-region')) api.toggleMaximize();
 });

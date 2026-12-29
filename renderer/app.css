@@ -1355,7 +1355,7 @@ input[type="checkbox"] {
   margin-left: -1px;
   background: var(--white);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
-  pointer-events: none;
+  cursor: ew-resize;
   z-index: 4;
 }
 
@@ -1368,6 +1368,11 @@ input[type="checkbox"] {
   height: 5px;
   border-radius: 2px 2px 4px 4px;
   background: var(--white);
+}
+
+.trim-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .trim-handle {
@@ -1697,7 +1702,7 @@ input[type="checkbox"] {
 .badge.trimmed {
   top: 6px;
   right: 6px;
-  background: var(--accent-soft-hi);
+  background: var(--scrim-badge);
   border-color: var(--accent-ring);
   color: var(--accent-text);
 }
@@ -2282,10 +2287,6 @@ input[type="checkbox"] {
 }
 
 .transcript summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   color: var(--text-sec);
   font-size: 12px;
   font-weight: 600;
@@ -2293,10 +2294,17 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-.transcript-search {
-  width: 100%;
-  height: 28px;
+.transcript-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 8px;
+}
+
+.transcript-search {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
   font-size: 12px;
 }
 
@@ -2926,8 +2934,27 @@ dialog::backdrop {
 
 @media (max-width: 1220px) {
   .transport-bar {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left right"
+      "center center";
     row-gap: 6px;
+    column-gap: 8px;
+    align-items: center;
+  }
+  .transport-left {
+    grid-area: left;
+  }
+  .transport-right {
+    grid-area: right;
+    justify-content: flex-end;
+  }
+  .transport-center {
+    grid-area: center;
+    justify-content: flex-start;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
   }
   .transport-divider {
     display: none;

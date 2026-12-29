@@ -851,7 +851,7 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       silentCard.click();
     })()`);
     await waitUntil(
-      () => cdp.eval(`document.getElementById('waveformMeta').textContent === 'Silent clip'`),
+      () => cdp.eval(`document.getElementById('waveformMeta').textContent === 'No audio track'`),
       6000,
       'silent clip waveform state'
     );
@@ -872,9 +872,9 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       c1.click();
     })()`);
     await waitUntil(
-      () => cdp.eval(`document.getElementById('clipTitle').textContent.includes('B-Site Retake') && document.getElementById('waveformMeta').textContent.includes('Real PCM')`),
+      () => cdp.eval(`document.getElementById('clipTitle').textContent.includes('B-Site Retake') && document.getElementById('waveformMeta').textContent === 'Real PCM · 1 track'`),
       6000,
-      'clip 1 restored'
+      'clip 1 restored with consistent cached Real PCM track label'
     );
 
     // 3. Full FX editing + Live previews (9:16 Blur fit, Smooth Fades, 0-3.1s Title + Sanitization, Synced Music, Slow-mo toggle)
@@ -937,6 +937,8 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
         titleAt1s,
         titleAt45s,
         slowBarVisible: !document.getElementById('slowActiveBar').hidden,
+        slowNotTruncated: document.getElementById('slowActiveText').scrollWidth <= document.getElementById('slowActiveText').clientWidth + 1,
+        exportSummaryNotTruncated: document.getElementById('exportSummaryTag').scrollWidth <= document.getElementById('exportSummaryTag').clientWidth + 1,
         musicSrc: document.getElementById('musicAudio').src,
       };
     })()`);
@@ -950,6 +952,8 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
     assert.equal(previewChecks.titleAt1s, 1);
     assert.equal(previewChecks.titleAt45s, 0, 'Intro title must fade out after 3.1s from trim In');
     assert.equal(previewChecks.slowBarVisible, true);
+    assert.equal(previewChecks.slowNotTruncated, true, 'Slow-mo active bar text must not truncate at 1400x880');
+    assert.equal(previewChecks.exportSummaryNotTruncated, true, 'Share & export summary tag must not truncate at 1400x880');
     assert.ok(previewChecks.musicSrc.includes('/media/'));
 
     // Capture flagship Studio screenshot (with original framing + clean intro title visible at 2.0s!)
@@ -1087,10 +1091,19 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
     const reelModalCheck = await cdp.eval(`(() => {
       const reorderSvgs = document.querySelectorAll('#reelList .reel-item-actions svg').length;
       const hasUnicodeArrows = /[↑↓]/.test(document.getElementById('reelList').textContent);
-      return { reorderSvgs, hasUnicodeArrows };
+      const rt = document.getElementById('reelTitle');
+      rt.value = "WEEKEND: (BEST)";
+      rt.dispatchEvent(new Event('input'));
+      const reelWarnShown = !document.getElementById('reelTitleHint').hidden;
+      rt.value = 'WEEKEND HIGHLIGHTS';
+      rt.dispatchEvent(new Event('input'));
+      const reelWarnCleared = document.getElementById('reelTitleHint').hidden;
+      return { reorderSvgs, hasUnicodeArrows, reelWarnShown, reelWarnCleared };
     })()`);
     assert.ok(reelModalCheck.reorderSvgs >= 4, 'Highlight reel reorder buttons must use crisp SVG icons');
     assert.equal(reelModalCheck.hasUnicodeArrows, false, 'Zero raw Unicode arrow glyphs in reel modal');
+    assert.equal(reelModalCheck.reelWarnShown, true, 'Highlight reel title must warn on unsupported punctuation');
+    assert.equal(reelModalCheck.reelWarnCleared, true);
 
     if (CAPTURE_DIR) {
       await cdp.eval(`(() => {
@@ -1100,7 +1113,15 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       await cdp.screenshot(path.join(CAPTURE_DIR, 'replaystrike-reel.png'));
     }
 
-    await cdp.eval(`document.getElementById('reelGo').click()`);
+    const busyLockCheck = await cdp.eval(`(() => {
+      document.getElementById('reelGo').click();
+      return {
+        closeDisabled: document.getElementById('closeReel').disabled,
+        cancelDisabled: document.getElementById('cancelReel').disabled,
+      };
+    })()`);
+    assert.equal(busyLockCheck.closeDisabled, true, '#closeReel must be disabled while rendering');
+    assert.equal(busyLockCheck.cancelDisabled, true, '#cancelReel must be disabled while rendering');
     await waitUntil(() => cdp.eval(`!document.getElementById('reel').open && state.view === 'edits'`), 25000, 'Highlight reel built and opened in My edits');
 
     // Switch back to All clips
@@ -1113,6 +1134,7 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
     const settingsValidation = await cdp.eval(`(async () => {
       const absentCollapsed = !document.getElementById('absentSourcesDetails').open && !document.getElementById('absentSourcesDetails').hidden;
       const doneBtnExists = Boolean(document.getElementById('doneSettings'));
+      const forgetDisabledWhenEmpty = document.getElementById('forgetLogin').disabled;
       // Attempt blank credential save -> MUST reject and stay open!
       document.getElementById('stEmail').value = '';
       document.getElementById('stPass').value = '';
@@ -1120,11 +1142,12 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       await new Promise(r => setTimeout(r, 80));
       const stillOpenAfterBlank = document.getElementById('settings').open;
       const blankError = document.getElementById('loginNotice').textContent;
-      return { absentCollapsed, doneBtnExists, stillOpenAfterBlank, blankError };
+      return { absentCollapsed, doneBtnExists, forgetDisabledWhenEmpty, stillOpenAfterBlank, blankError };
     })()`);
 
     assert.equal(settingsValidation.absentCollapsed, true, 'Absent auto-recorders must be collapsed in a disclosure row');
     assert.equal(settingsValidation.doneBtnExists, true, 'Settings modal must have consistent footer Done button');
+    assert.equal(settingsValidation.forgetDisabledWhenEmpty, true, '#forgetLogin must be disabled when no login is saved');
     assert.equal(settingsValidation.stillOpenAfterBlank, true, 'Empty credentials must NOT close modal');
     assert.ok(settingsValidation.blankError.includes('valid Streamable email'), 'Empty credentials must display inline validation error');
 
@@ -1144,8 +1167,12 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
     })()`);
     await waitUntil(() => cdp.eval(`!document.getElementById('settings').open`), 4000, 'Settings closed after valid login');
 
-    // 9. Keyboard accessibility (tablist arrows, timeline slider & trim handles) + Context menu
+    // 9. WAI-ARIA non-nested sliders, non-nested summary button, tablist arrows & context menu keyboard nav
     const a11yChecks = await cdp.eval(`(() => {
+      // Zero nested interactive controls inside role="slider" or <summary>
+      const trimRole = document.getElementById('trim').getAttribute('role');
+      const nestedButtonInSummary = Boolean(document.querySelector('summary button'));
+
       // Tablist ArrowRight on inspector tabs
       const tabFx = document.getElementById('tabFx');
       tabFx.focus();
@@ -1153,11 +1180,11 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       const tabSwitchedToHype = document.getElementById('tabHype').getAttribute('aria-selected') === 'true';
       document.getElementById('tabHype').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
 
-      // Timeline slider ArrowRight scrubbing
-      const trim = document.getElementById('trim');
+      // Playhead slider (#trimHead) ArrowRight scrubbing
+      const head = document.getElementById('trimHead');
       const prevHead = state.playhead;
-      trim.focus();
-      trim.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      head.focus();
+      head.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       const headAdvanced = state.playhead > prevHead;
 
       // Trim In handle ArrowRight nudging
@@ -1167,21 +1194,30 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       handleIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       const handleMoved = state.trim[0] > prevIn;
 
-      // Right-click context menu on first clip card + Escape dismissal
+      // Right-click context menu: dynamic Discord size label + ArrowDown nav + Escape focus return
       const firstCard = document.querySelector('#grid .card');
       firstCard.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 540 }));
       const ctxOpened = !document.getElementById('clipContextMenu').hidden;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const ctxDiscordText = document.querySelector('#clipContextMenu [data-ctx="discord"]').textContent;
+      document.getElementById('clipContextMenu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      const arrowMovedFocus = document.activeElement && document.activeElement.dataset.ctx === 'discord';
+      document.getElementById('clipContextMenu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       const ctxClosed = document.getElementById('clipContextMenu').hidden;
+      const focusReturnedToCard = document.activeElement === firstCard;
 
-      return { tabSwitchedToHype, headAdvanced, handleMoved, ctxOpened, ctxClosed };
+      return { trimRole, nestedButtonInSummary, tabSwitchedToHype, headAdvanced, handleMoved, ctxOpened, ctxDiscordText, arrowMovedFocus, ctxClosed, focusReturnedToCard };
     })()`);
 
+    assert.equal(a11yChecks.trimRole, 'group', 'Outer #trim must be role="group" (no nested interactive inside slider)');
+    assert.equal(a11yChecks.nestedButtonInSummary, false, 'Zero <button> nested inside <summary>');
     assert.equal(a11yChecks.tabSwitchedToHype, true, 'Inspector tablist must support ArrowRight keyboard navigation');
-    assert.equal(a11yChecks.headAdvanced, true, 'Timeline #trim slider must scrub on ArrowRight');
+    assert.equal(a11yChecks.headAdvanced, true, 'Playhead #trimHead slider must scrub on ArrowRight');
     assert.equal(a11yChecks.handleMoved, true, 'Trim handle #trimStart must nudge on ArrowRight');
     assert.equal(a11yChecks.ctxOpened, true, 'Right-click on clip card must open context menu');
+    assert.equal(a11yChecks.ctxDiscordText, 'Copy for Discord (500 MB)', 'Context menu Discord label must reflect selected #discordSize');
+    assert.equal(a11yChecks.arrowMovedFocus, true, 'Context menu must support ArrowDown keyboard navigation');
     assert.equal(a11yChecks.ctxClosed, true, 'Escape must dismiss clip context menu');
+    assert.equal(a11yChecks.focusReturnedToCard, true, 'Escape on context menu must restore focus to triggering clip card');
 
     // 10. Minimum Viewport 980x640 Responsive Layout Verification (Quick Filter Dropdown + Uncrushed Bin!)
     await cdp.setViewport(980, 640);
@@ -1201,6 +1237,10 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
       const densityRect = document.querySelector('.density-toggle').getBoundingClientRect();
       const binBarRect = document.querySelector('.bin-bar').getBoundingClientRect();
       const densityClipped = densityRect.right > binBarRect.right + 1;
+      const transportHeight = Math.round(document.querySelector('.transport-bar').getBoundingClientRect().height);
+      const centerWidth = Math.round(document.getElementById('centerCol').getBoundingClientRect().width);
+      const rulerLabels = [...document.querySelectorAll('#trimRuler span')].map(s => s.textContent);
+      const duplicateRulerLabels = rulerLabels.length !== new Set(rulerLabels).size;
       // Filter via compact select dropdown!
       sel.value = 'fps60';
       sel.dispatchEvent(new Event('change'));
@@ -1211,6 +1251,9 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
         filterSelectVisible: selStyle.display !== 'none' && selRect.width > 40,
         binHeight: Math.round(binRect.height),
         stageHeight: Math.round(stageRect.height),
+        transportHeight,
+        centerWidth,
+        duplicateRulerLabels,
         overflowX: document.documentElement.scrollWidth - window.innerWidth,
         binBarOverlap,
         densityClipped,
@@ -1220,6 +1263,9 @@ test('ReplayStrike full interactive E2E smoke suite (real FFmpeg + real Chromium
 
     assert.equal(compactChecks.filterSelectVisible, true, 'Compact quick-filter select MUST remain visible at 980x640');
     assert.ok(compactChecks.binHeight >= 180, `Bin pane must not be crushed at 980x640 (got ${compactChecks.binHeight}px)`);
+    assert.ok(compactChecks.centerWidth >= 455, `Center stage column must stay >=455px at 980x640 (got ${compactChecks.centerWidth}px)`);
+    assert.ok(compactChecks.transportHeight <= 80, `Transport bar must stay a clean 2-row grid <=80px at 980x640 (got ${compactChecks.transportHeight}px)`);
+    assert.equal(compactChecks.duplicateRulerLabels, false, 'Timeline ruler must never display duplicate tick labels');
     assert.ok(compactChecks.overflowX <= 1, `Zero horizontal overflow at 980x640 (got ${compactChecks.overflowX}px)`);
     assert.equal(compactChecks.binBarOverlap, false, 'Quick filter select must not overlap Select visible at 980x640');
     assert.equal(compactChecks.densityClipped, false, 'Grid/List density toggle must not clip at 980x640');
