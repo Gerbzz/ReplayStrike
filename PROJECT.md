@@ -18,7 +18,7 @@ ReplayStrike is built on **Tauri 2** (Rust 2021 native backend + WebView2 zero-f
 | **Streamable & Clipboard** | `src-tauri/src/streamable.rs` | Streaming multipart uploads with byte-level progress, Windows Credential Manager (`keyring`) password storage, Discord clipboard file copy, and YouTube upload handoff |
 | **JSON Persistence** | `src-tauri/src/store.rs` | Atomic JSON key-value persistence for watched folders, per-clip non-destructive trims/slow-mo markers, export provenance, and upload links |
 | **IPC Security Bridge** | `renderer/bridge.js` | Narrow `window.replaystrike` surface wrapping Tauri `invoke`, `listen`, and `convertFileSrc` |
-| **Pure State & Math** | `renderer/library-state.js` | Testable pure logic for library view recovery, multi-filter clip search/sorting, frame-accurate timecode stepping, pane width budgeting, and deterministic FNV-1a waveform synthesis |
+| **Pure State & Math** | `renderer/library-state.js` | Testable pure logic for library view recovery, multi-filter clip search/sorting, frame-accurate timecode stepping, pane & stage clamping, real PCM waveform resampling, undo/redo history, and FFmpeg-matched title/fade curves |
 | **Studio Workspace UI** | `renderer/index.html`, `renderer/app.css`, `renderer/app.js` | Resizable 3-pane desktop studio interface, HTML5 Canvas filmstrip/waveform timeline, live CSS filter & aspect-mask stage preview, and modal reel/settings/shortcut sheets |
 
 ---

@@ -1,6 +1,9 @@
 // Connects the interface to the Rust backend. Everything the UI needs from
 // the system goes through window.replaystrike.
 (() => {
+  if (window.replaystrike) return;
+  if (!window.__TAURI__ || !window.__TAURI__.core) return;
+
   const { invoke, convertFileSrc } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
 
@@ -15,13 +18,21 @@
       result.clips = result.clips.map(withThumbUrl);
       return result;
     },
+    getWaveform: (file) => invoke('get_waveform', { file }),
+    getFilmstrip: async (file) => {
+      const path = await invoke('get_filmstrip', { file });
+      return path ? convertFileSrc(path) : null;
+    },
     addFolder: () => invoke('add_folder'),
     removeFolder: (folder) => invoke('remove_folder', { folder }),
+    importDroppedFiles: (paths) => invoke('import_dropped_files', { paths }),
+    pickExportDir: () => invoke('pick_export_dir'),
     pickMusic: () => invoke('pick_music'),
     getSettings: () => invoke('get_settings'),
     setSettings: ({ email, password }) => invoke('set_settings', { email, password: password || '' }),
     forgetLogin: () => invoke('forget_login'),
     saveEdit: (edit) => invoke('save_edit', { edit }),
+    cancelJob: (jobId) => invoke('cancel_job', { jobId }),
     reveal: (file) => invoke('reveal', { file }),
     copyFile: (file) => invoke('copy_file', { file }),
     trash: (file) => invoke('trash_clip', { file }),
@@ -42,5 +53,6 @@
     onClipUpdate: on('clip:update', withThumbUrl),
     onLibraryChanged: on('library:changed'),
     onJobProgress: on('job:progress'),
+    onDragDrop: on('tauri://drag-drop', (p) => (p && Array.isArray(p.paths) ? p.paths : [])),
   };
 })();

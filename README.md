@@ -65,7 +65,7 @@
   </tr>
 </table>
 
-*Workspace views above render ReplayStrike's `renderer/` Dark-Studio UI with synthetic demo clips. For the isolated Windows native WebView2 CI baseline capture (`15 October 2026`), see [`assets/screenshots/replaystrike-native-current.png`](assets/screenshots/replaystrike-native-current.png) and [capture provenance and limits](docs/NATIVE_UI_PREVIEW.md).*
+*Workspace views above render ReplayStrike's `renderer/` Dark-Studio UI with synthetic FFmpeg clips. For the live isolated Windows native WebView2 compositor capture (`29 December 2026`), see [`assets/screenshots/replaystrike-native-current.png`](assets/screenshots/replaystrike-native-current.png) and [`docs/screenshots/`](docs/screenshots/).*
 
 ### Controls & sharing at a glance
 

@@ -17,6 +17,7 @@ const jsFiles = [
   'tests/branding.test.js',
   'tests/library-state.test.js',
   'tests/release-packaging.test.js',
+  'tests/e2e-smoke.test.js',
 ];
 
 for (const rel of jsFiles) {
@@ -54,8 +55,29 @@ for (const m of appJs.matchAll(/chipGroup\(\s*'([^']+)'/g)) {
   assert.ok(htmlIds.has(m[1]), `chipGroup references missing DOM id "${m[1]}"`);
 }
 
-// 3. Dark-Studio WCAG AA contrast verification (>= 4.5:1)
+// 3. Dark-Studio WCAG AA contrast & craft-floor verification
 const css = readText('renderer/app.css');
+assert.match(css, /color-scheme:\s*dark;/, 'renderer/app.css :root must declare color-scheme: dark');
+
+// Verify self-hosted fonts referenced in @font-face exist on disk
+for (const m of css.matchAll(/url\("([^"]+\.woff2)"\)/g)) {
+  const fontTarget = path.join(root, 'renderer', m[1]);
+  assert.ok(fs.existsSync(fontTarget) && fs.statSync(fontTarget).size > 0, `Missing self-hosted font: ${m[1]}`);
+}
+
+// Verify zero hard-coded hex colors outside :root
+const rootEnd = css.indexOf('}', css.indexOf(':root'));
+const afterRoot = css.slice(rootEnd + 1);
+const rawHexMatches = [...afterRoot.matchAll(/#[0-9a-fA-F]{3,8}\b/g)];
+assert.equal(rawHexMatches.length, 0, `Found hard-coded hex values outside :root: ${rawHexMatches.map((m) => m[0]).join(', ')}`);
+
+// Verify zero line-height: 1 descender-clipping rules and craft-floor bans
+assert.doesNotMatch(css, /line-height:\s*1\s*;/, 'Avoid line-height: 1 which clips descenders');
+assert.doesNotMatch(css, /font:\s*[^;]*\/1\s+/, 'Avoid shorthand /1 line-height which clips descenders');
+assert.doesNotMatch(css, /border-left:\s*3px\s+solid/, 'Avoid one-sided accent bar on rounded cards/toasts');
+assert.doesNotMatch(html, /&times;<\/button>/, 'Replace &times; close buttons with uniform stroke SVG icons');
+assert.doesNotMatch(appJs, /'↑'|'↓'/, 'Replace raw Unicode arrow icons with uniform stroke SVG icons');
+
 const token = (name) => {
   const match = css.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
   assert.ok(match, `Missing hex color token ${name} in renderer/app.css`);
@@ -79,13 +101,15 @@ function contrast(hexA, hexB) {
 
 const bgApp = token('--bg-app');
 const bgPanel = token('--bg-panel');
+const bgRail = token('--bg-rail');
 for (const fgName of ['--text', '--text-sec', '--muted']) {
   const fg = token(fgName);
   const ratioApp = contrast(fg, bgApp);
   const ratioPanel = contrast(fg, bgPanel);
+  const ratioRail = contrast(fg, bgRail);
   assert.ok(
-    ratioApp >= 4.5 && ratioPanel >= 4.5,
-    `Token ${fgName} (${fg}) fails WCAG AA 4.5:1 contrast (app=${ratioApp.toFixed(2)}, panel=${ratioPanel.toFixed(2)})`
+    ratioApp >= 4.5 && ratioPanel >= 4.5 && ratioRail >= 4.5,
+    `Token ${fgName} (${fg}) fails WCAG AA 4.5:1 contrast (app=${ratioApp.toFixed(2)}, panel=${ratioPanel.toFixed(2)}, rail=${ratioRail.toFixed(2)})`
   );
 }
 const primaryContrast = contrast(token('--accent'), token('--accent-ink'));
@@ -156,5 +180,5 @@ validateWorkflowYaml('.github/workflows/release-windows.yml');
 validateWorkflowYaml('.github/workflows/native-preview.yml');
 
 console.log(
-  `UI, workflow & manifest check passed: ${jsFiles.length} JS modules, ${htmlIds.size} DOM IDs, 2 workflows, WCAG AA contrast verified, v${pkg.version} aligned.`
+  `UI, craft-floor, workflow & manifest check passed: ${jsFiles.length} JS modules, ${htmlIds.size} DOM IDs, 2 workflows, WCAG AA contrast & zero raw hexes verified, v${pkg.version} aligned.`
 );

@@ -46,6 +46,14 @@ const LibraryState = {
     return { sidebar: side, inspector: insp };
   },
 
+  clampStageHeight(stageHeight, viewportHeight, mode = 'studio', chromeHeight = 80, minBin = 196) {
+    const base = this.clampSize(stageHeight, 220, 680, 420);
+    const vh = Number(viewportHeight);
+    if (!Number.isFinite(vh) || vh <= 0 || mode !== 'studio') return base;
+    const available = Math.max(220, vh - chromeHeight - minBin);
+    return Math.min(base, available);
+  },
+
   fmtTimecode(seconds, precise = false) {
     const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
     const totalWhole = precise ? Math.floor(safe) : Math.round(safe);
@@ -69,45 +77,133 @@ const LibraryState = {
 
   hasSavedEdit(clip) {
     if (!clip || !clip.edit) return false;
-    return Boolean(clip.edit.trim || clip.edit.moment != null);
+    const e = clip.edit;
+    return Boolean(
+      e.trim ||
+        e.moment != null ||
+        (e.style && e.style !== 'none') ||
+        (e.format && e.format !== 'original') ||
+        (e.title && String(e.title).trim()) ||
+        e.fades ||
+        (e.music && e.music.path) ||
+        (typeof e.gameVol === 'number' && Math.abs(e.gameVol - 1) > 0.005)
+    );
   },
 
-  syntheticWaveform(seedText, count = 120, duration = 0, moments = []) {
-    const n = Math.max(8, Math.min(400, Math.floor(count)));
-    const str = String(seedText || 'clip');
-    let h = 2166136261 >>> 0;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
+  /**
+   * Resamples real FFmpeg-extracted PCM peak bins to the target timeline bar count.
+   * Never fabricates audio bars when peaks are empty (silent clip or loading).
+   */
+  resamplePeaks(peaks, targetCount) {
+    if (!Array.isArray(peaks) || peaks.length === 0) return [];
+    const n = Math.max(8, Math.min(400, Math.floor(targetCount)));
+    if (peaks.length === n) {
+      return peaks.map((v) => Math.max(0.02, Math.min(1, Number(v) || 0.02)));
     }
-    const nextRand = () => {
-      h ^= h << 13;
-      h >>>= 0;
-      h ^= h >>> 17;
-      h ^= h << 5;
-      h >>>= 0;
-      return (h & 0xffff) / 0xffff;
-    };
     const out = new Array(n);
-    let prev = 0.28;
+    const ratio = peaks.length / n;
     for (let i = 0; i < n; i++) {
-      const r = nextRand();
-      const burst = nextRand() > 0.84 ? 0.34 * nextRand() : 0;
-      prev = prev * 0.52 + (0.14 + r * 0.52 + burst) * 0.48;
-      let amp = prev;
-      if (duration > 0 && Array.isArray(moments) && moments.length) {
-        const t = ((i + 0.5) / n) * duration;
-        for (const m of moments) {
-          const dist = Math.abs(t - (m.t || 0));
-          if (dist < 1.8) {
-            const boost = (1 - dist / 1.8) * Math.min(0.45, ((m.score || 3) / 6) * 0.42);
-            amp = Math.max(amp, Math.min(0.98, amp + boost));
-          }
-        }
+      const start = Math.floor(i * ratio);
+      const end = Math.min(peaks.length, Math.max(start + 1, Math.ceil((i + 1) * ratio)));
+      let peak = 0;
+      for (let j = start; j < end; j++) {
+        const v = Number(peaks[j]) || 0;
+        if (v > peak) peak = v;
       }
-      out[i] = Number(Math.min(0.98, Math.max(0.08, amp)).toFixed(3));
+      out[i] = Number(Math.max(0.02, Math.min(1, peak)).toFixed(3));
     }
     return out;
+  },
+
+  /**
+   * Matches src-tauri/src/ffmpeg.rs::clean_title 1:1 so stage preview reflects
+   * exact exported text and can warn when unsupported punctuation is typed.
+   */
+  sanitizeTitle(raw) {
+    const input = String(raw || '');
+    let kept = '';
+    const stripped = [];
+    for (const ch of input) {
+      if (/^[\p{L}\p{N} \-_.!?#@&+]$/u.test(ch)) {
+        kept += ch;
+      } else if (!stripped.includes(ch)) {
+        stripped.push(ch);
+      }
+    }
+    const clean = kept.trim().slice(0, 60);
+    return { clean, stripped };
+  },
+
+  /**
+   * Mirrors ffmpeg.rs drawtext 0..3.1s intro title opacity curve:
+   * 0.0-0.3s fade in, 0.3-2.6s hold, 2.6-3.1s fade out, >3.1s hidden.
+   */
+  titleOpacityAt(relSeconds) {
+    const t = Number(relSeconds);
+    if (!Number.isFinite(t) || t < 0 || t >= 3.1) return 0;
+    if (t < 0.3) return Math.max(0, Math.min(1, t / 0.3));
+    if (t < 2.6) return 1;
+    return Math.max(0, Math.min(1, (3.1 - t) / 0.5));
+  },
+
+  /**
+   * Mirrors ffmpeg.rs fade=t=in:st=0:d=0.35 and fade=t=out:st=dur-0.45:d=0.45.
+   */
+  fadeAlphaAt(relSeconds, selDuration, enabled) {
+    if (!enabled || !Number.isFinite(selDuration) || selDuration <= 1.5) return 1;
+    const t = Math.max(0, Math.min(selDuration, Number(relSeconds) || 0));
+    let alpha = 1;
+    if (t < 0.35) alpha = Math.min(alpha, t / 0.35);
+    const rem = selDuration - t;
+    if (rem < 0.45) alpha = Math.min(alpha, rem / 0.45);
+    return Math.max(0, Math.min(1, alpha));
+  },
+
+  /**
+   * Converts raw Whisper/loudness peak scores into a human-meaningful 1..100% strength scale.
+   */
+  formatHypeStrength(score, topScore = 6) {
+    const s = Number(score) || 0;
+    if (s <= 0) return { pct: 0, label: 'Low' };
+    const ceiling = Math.max(6, Number(topScore) || 6);
+    const pct = Math.max(12, Math.min(99, Math.round((s / ceiling) * 100)));
+    const label = pct >= 78 ? 'Peak' : pct >= 52 ? 'Strong' : 'Notable';
+    return { pct, label };
+  },
+
+  createHistory(limit = 50) {
+    const undoStack = [];
+    const redoStack = [];
+    const clone = (snap) => JSON.parse(JSON.stringify(snap));
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    return {
+      reset(initial) {
+        undoStack.length = 0;
+        redoStack.length = 0;
+        if (initial) undoStack.push(clone(initial));
+      },
+      push(snap) {
+        const next = clone(snap);
+        if (undoStack.length && same(undoStack[undoStack.length - 1], next)) return false;
+        undoStack.push(next);
+        if (undoStack.length > limit) undoStack.shift();
+        redoStack.length = 0;
+        return true;
+      },
+      undo() {
+        if (undoStack.length <= 1) return null;
+        redoStack.push(undoStack.pop());
+        return clone(undoStack[undoStack.length - 1]);
+      },
+      redo() {
+        if (redoStack.length === 0) return null;
+        const next = redoStack.pop();
+        undoStack.push(next);
+        return clone(next);
+      },
+      canUndo: () => undoStack.length > 1,
+      canRedo: () => redoStack.length > 0,
+    };
   },
 
   filterClips(clips, opts = {}) {

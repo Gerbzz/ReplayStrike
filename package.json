@@ -10,7 +10,9 @@
     "build": "tauri build",
     "icons": "tauri icon build/icon.png",
     "check": "node scripts/check-ui.js",
-    "test": "node --test tests/branding.test.js tests/library-state.test.js tests/release-packaging.test.js"
+    "test": "node --test tests/branding.test.js tests/library-state.test.js tests/release-packaging.test.js",
+    "test:e2e": "node --test tests/e2e-smoke.test.js",
+    "test:all": "node scripts/check-ui.js && node --test tests/branding.test.js tests/library-state.test.js tests/release-packaging.test.js tests/e2e-smoke.test.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

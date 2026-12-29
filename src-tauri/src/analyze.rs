@@ -1,9 +1,11 @@
 //! Finds the hype moments in a clip from what is said and how loud it gets.
 
-use crate::ffmpeg::{self, Meta, Progress};
+use crate::ffmpeg::{self, CancelRx, Meta, Progress};
+use futures_util::future::{select, Either};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -42,6 +44,10 @@ pub struct Analysis {
     pub moments: Vec<Moment>,
 }
 
+fn is_cancelled(cancel: &CancelRx) -> bool {
+    cancel.as_ref().is_some_and(|c| *c.borrow())
+}
+
 /// The bundled speech-to-text program, if this build includes it.
 pub fn whisper_bin() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
@@ -52,7 +58,10 @@ pub fn whisper_bin() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-pub async fn download_model(dest: &Path, on: Progress<'_>) -> Result<(), String> {
+pub async fn download_model(dest: &Path, on: Progress<'_>, cancel: CancelRx) -> Result<(), String> {
+    if is_cancelled(&cancel) {
+        return Err("CANCELLED".into());
+    }
     let e = |x: &dyn std::fmt::Display| format!("Could not download the speech model: {x}");
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|x| e(&x))?;
@@ -63,7 +72,35 @@ pub async fn download_model(dest: &Path, on: Progress<'_>) -> Result<(), String>
     let mut file = tokio::fs::File::create(&part).await.map_err(|x| e(&x))?;
     let mut stream = res.bytes_stream();
     let mut got = 0u64;
-    while let Some(chunk) = stream.next().await {
+    let mut rx = cancel;
+    loop {
+        let next_chunk = match rx.as_mut() {
+            Some(c) => {
+                if *c.borrow() {
+                    drop(file);
+                    let _ = std::fs::remove_file(&part);
+                    return Err("CANCELLED".into());
+                }
+                let cancel_fut = pin!(async {
+                    while !*c.borrow() {
+                        if c.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                });
+                let chunk_fut = pin!(stream.next());
+                match select(cancel_fut, chunk_fut).await {
+                    Either::Left(_) => {
+                        drop(file);
+                        let _ = std::fs::remove_file(&part);
+                        return Err("CANCELLED".into());
+                    }
+                    Either::Right((chunk, _)) => chunk,
+                }
+            }
+            None => stream.next().await,
+        };
+        let Some(chunk) = next_chunk else { break };
         let chunk = chunk.map_err(|x| e(&x))?;
         file.write_all(&chunk).await.map_err(|x| e(&x))?;
         got += chunk.len() as u64;
@@ -78,7 +115,17 @@ pub async fn download_model(dest: &Path, on: Progress<'_>) -> Result<(), String>
     std::fs::rename(&part, dest).map_err(|x| e(&x))
 }
 
-async fn transcribe(bin: &Path, model: &Path, wav: &Path, out_base: &Path, on: Progress<'_>) -> Result<Vec<Line>, String> {
+async fn transcribe(
+    bin: &Path,
+    model: &Path,
+    wav: &Path,
+    out_base: &Path,
+    on: Progress<'_>,
+    mut cancel: CancelRx,
+) -> Result<Vec<Line>, String> {
+    if is_cancelled(&cancel) {
+        return Err("CANCELLED".into());
+    }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
     let mut cmd = tokio::process::Command::new(bin);
     cmd.arg("-m").arg(model).arg("-f").arg(wav).arg("-of").arg(out_base);
@@ -91,25 +138,62 @@ async fn transcribe(bin: &Path, model: &Path, wav: &Path, out_base: &Path, on: P
     let mut child = cmd.spawn().map_err(|e| format!("Could not start the speech engine: {e}"))?;
     let mut lines = BufReader::new(child.stderr.take().expect("piped stderr")).lines();
     let mut last = String::new();
-    while let Ok(Some(line)) = lines.next_line().await {
-        if let Some(pct) = line.split("progress =").nth(1).and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
+    let json_path = PathBuf::from(format!("{}.json", out_base.to_string_lossy()));
+
+    loop {
+        let next = match cancel.as_mut() {
+            Some(rx) => {
+                if *rx.borrow() {
+                    let _ = child.kill().await;
+                    let _ = std::fs::remove_file(&json_path);
+                    return Err("CANCELLED".into());
+                }
+                let cancel_fut = pin!(async {
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                });
+                let line_fut = pin!(lines.next_line());
+                match select(cancel_fut, line_fut).await {
+                    Either::Left(_) => {
+                        let _ = child.kill().await;
+                        let _ = std::fs::remove_file(&json_path);
+                        return Err("CANCELLED".into());
+                    }
+                    Either::Right((line, _)) => line,
+                }
+            }
+            None => lines.next_line().await,
+        };
+        let Ok(Some(line)) = next else { break };
+        if let Some(pct) = line
+            .split("progress =")
+            .nth(1)
+            .and_then(|p| p.trim().trim_end_matches('%').trim().parse::<f64>().ok())
+        {
             on((pct / 100.0).clamp(0.0, 1.0));
         } else if !line.trim().is_empty() {
             last = line;
         }
     }
+
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if !status.success() {
+        let _ = std::fs::remove_file(&json_path);
         return Err(format!("Transcription failed: {last}"));
     }
-    let json_path = PathBuf::from(format!("{}.json", out_base.to_string_lossy()));
     let bytes = std::fs::read(&json_path).map_err(|e| format!("Transcription produced no output: {e}"))?;
     let _ = std::fs::remove_file(&json_path);
     let v: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for seg in v["transcription"].as_array().into_iter().flatten() {
         let text = seg["text"].as_str().unwrap_or("").trim().to_string();
-        let (from, to) = (seg["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0, seg["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0);
+        let (from, to) = (
+            seg["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0,
+            seg["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0,
+        );
         if !is_noise(&text) && to > from {
             out.push(Line { from, to, text });
         }
@@ -232,7 +316,15 @@ pub fn find_moments(db: &[f64], lines: &[Line], duration: f64) -> Vec<Moment> {
 }
 
 /// Transcribes a clip and finds its hype moments. `tmp` is a scratch folder.
-pub async fn analyze(clip: &Path, meta: &Meta, bin: &Path, model: &Path, tmp: &Path, on: Progress<'_>) -> Result<Analysis, String> {
+pub async fn analyze(
+    clip: &Path,
+    meta: &Meta,
+    bin: &Path,
+    model: &Path,
+    tmp: &Path,
+    on: Progress<'_>,
+    cancel: CancelRx,
+) -> Result<Analysis, String> {
     if meta.audio_tracks == 0 {
         return Err("This clip has no audio to analyse.".into());
     }
@@ -240,15 +332,36 @@ pub async fn analyze(clip: &Path, meta: &Meta, bin: &Path, model: &Path, tmp: &P
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let wav = tmp.join(format!("a{stamp}.wav"));
     let result = async {
-        ffmpeg::extract_wav(clip, meta.audio_tracks, &wav).await?;
+        ffmpeg::extract_wav(clip, meta.audio_tracks, &wav, cancel.clone()).await?;
         on(0.08);
         let db = loudness(&wav);
         let step = |p: f64| on(0.08 + p * 0.92);
-        let lines = transcribe(bin, model, &wav, &wav.with_extension(""), &step).await?;
+        let lines = transcribe(bin, model, &wav, &wav.with_extension(""), &step, cancel).await?;
         let moments = find_moments(&db, &lines, meta.duration);
         Ok(Analysis { lines, moments })
     }
     .await;
     let _ = std::fs::remove_file(&wav);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_moments, is_noise, text_score, Line};
+
+    #[test]
+    fn hype_scoring_detects_callouts_and_loudness_spikes() {
+        assert!(is_noise("[BLANK_AUDIO]"));
+        assert!(!is_noise("No way! Clutch headshot!"));
+        assert!(text_score("Let's go! Insane clutch!") >= 5.0);
+
+        let mut db = vec![-28.0; 40];
+        db[18] = -8.0;
+        db[19] = -7.0;
+        let lines = vec![Line { from: 8.5, to: 10.5, text: "No way! Clutch headshot!".into() }];
+        let moments = find_moments(&db, &lines, 20.0);
+        assert!(!moments.is_empty());
+        assert!(moments[0].spoken);
+        assert!((moments[0].t - 9.5).abs() <= 1.5);
+    }
 }

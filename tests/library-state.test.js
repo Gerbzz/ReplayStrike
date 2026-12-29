@@ -61,7 +61,7 @@ test('filterClips applies view, quickFilter, codec/game search, and sort cleanly
       mtime: 300,
       size: 80,
       hype: 0,
-      edit: null,
+      edit: { style: 'cinematic' },
       meta: { duration: 45, fps: 30, codec: 'hevc' },
     },
     {
@@ -77,23 +77,40 @@ test('filterClips applies view, quickFilter, codec/game search, and sort cleanly
 
   assert.equal(LibraryState.filterClips(sample, { view: 'all' }).length, 2);
   assert.equal(LibraryState.filterClips(sample, { view: 'edits' }).length, 1);
-  assert.equal(LibraryState.filterClips(sample, { view: 'all', quickFilter: 'trimmed' })[0].name, 'Mirage A Clutch');
+  assert.equal(LibraryState.filterClips(sample, { view: 'all', quickFilter: 'trimmed' }).length, 2);
   assert.equal(LibraryState.filterClips(sample, { view: 'all', quickFilter: 'hype' })[0].name, 'Mirage A Clutch');
   assert.equal(LibraryState.filterClips(sample, { view: 'all', quickFilter: 'fps60' })[0].name, 'Mirage A Clutch');
   assert.equal(LibraryState.filterClips(sample, { view: 'all', query: 'hevc' })[0].name, 'Ascent Ace');
   assert.equal(LibraryState.filterClips(sample, { view: 'all', sort: 'name' })[0].name, 'Ascent Ace');
 });
 
-test('syntheticWaveform is deterministic and boosts hype moment timestamps', () => {
-  const base = LibraryState.syntheticWaveform('clip-abc', 60, 30, []);
-  const same = LibraryState.syntheticWaveform('clip-abc', 60, 30, []);
-  const boosted = LibraryState.syntheticWaveform('clip-abc', 60, 30, [{ t: 15, score: 5.5 }]);
-  assert.equal(base.length, 60);
-  assert.deepEqual(base, same);
-  assert.ok(boosted[30] > base[30]);
+test('resamplePeaks preserves real PCM peaks and never fabricates bars for silent clips', () => {
+  assert.deepEqual(LibraryState.resamplePeaks([], 60), []);
+  const src = [0.1, 0.2, 0.95, 0.15, 0.1, 0.1, 0.8, 0.1];
+  const resampled = LibraryState.resamplePeaks(src, 16);
+  assert.equal(resampled.length, 16);
+  assert.ok(Math.max(...resampled) >= 0.9);
+  assert.equal(LibraryState.syntheticWaveform, undefined);
 });
 
-test('clampPaneWidths preserves center stage minimum width on narrow viewports', () => {
+test('sanitizeTitle, titleOpacityAt, and fadeAlphaAt match FFmpeg export rules', () => {
+  const res = LibraryState.sanitizeTitle("Ace! #1 it's: (clutch)");
+  assert.equal(res.clean, 'Ace! #1 its clutch');
+  assert.deepEqual(res.stripped, ["'", ':', '(', ')']);
+
+  assert.equal(LibraryState.titleOpacityAt(-0.1), 0);
+  assert.ok(LibraryState.titleOpacityAt(0.15) > 0.4 && LibraryState.titleOpacityAt(0.15) < 0.6);
+  assert.equal(LibraryState.titleOpacityAt(1.5), 1);
+  assert.ok(LibraryState.titleOpacityAt(2.85) > 0.4 && LibraryState.titleOpacityAt(2.85) < 0.6);
+  assert.equal(LibraryState.titleOpacityAt(3.2), 0);
+
+  assert.equal(LibraryState.fadeAlphaAt(0.0, 10.0, true), 0);
+  assert.equal(LibraryState.fadeAlphaAt(2.0, 10.0, true), 1);
+  assert.ok(LibraryState.fadeAlphaAt(9.8, 10.0, true) < 0.5);
+  assert.equal(LibraryState.fadeAlphaAt(0.0, 1.0, true), 1);
+});
+
+test('clampPaneWidths and clampStageHeight protect usability at minimum 980x640 window', () => {
   const roomy = LibraryState.clampPaneWidths(228, 344, 1400, 'studio');
   assert.deepEqual(roomy, { sidebar: 228, inspector: 344 });
 
@@ -104,5 +121,21 @@ test('clampPaneWidths preserves center stage minimum width on narrow viewports',
 
   const theaterNarrow = LibraryState.clampPaneWidths(228, 460, 820, 'theater', 390);
   assert.equal(theaterNarrow.inspector, 425);
+
+  const minHeightStage = LibraryState.clampStageHeight(520, 640, 'studio');
+  assert.ok(minHeightStage <= 364, `stage height ${minHeightStage} must leave room for bin pane at 640px height`);
 });
 
+test('undo/redo history stack supports snapshot push, undo, redo, and dedupe', () => {
+  const h = LibraryState.createHistory(10);
+  h.reset({ trim: [0, 20], fx: { style: 'none' } });
+  assert.equal(h.canUndo(), false);
+  assert.equal(h.push({ trim: [0, 20], fx: { style: 'none' } }), false);
+  assert.equal(h.push({ trim: [2, 18], fx: { style: 'cinematic' } }), true);
+  assert.equal(h.canUndo(), true);
+  const undone = h.undo();
+  assert.equal(undone.fx.style, 'none');
+  assert.equal(h.canRedo(), true);
+  const redone = h.redo();
+  assert.equal(redone.fx.style, 'cinematic');
+});

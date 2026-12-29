@@ -1,15 +1,23 @@
+use futures_util::future::{select, Either};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
+use tokio::sync::watch;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SLOW_BEFORE: f64 = 0.6;
 const SLOW_AFTER: f64 = 0.9;
 
 pub type Progress<'a> = &'a (dyn Fn(f64) + Send + Sync);
+pub type CancelRx = Option<watch::Receiver<bool>>;
+
+fn is_cancelled(cancel: &CancelRx) -> bool {
+    cancel.as_ref().is_some_and(|c| *c.borrow())
+}
 
 /// The bundled binary next to the app, or whatever is on PATH.
 pub fn bin(name: &str) -> PathBuf {
@@ -38,7 +46,16 @@ impl Args {
     }
 }
 
-async fn run(name: &str, args: Vec<OsString>, cwd: Option<&Path>, mut on_line: impl FnMut(&str) + Send) -> Result<String, String> {
+async fn run(
+    name: &str,
+    args: Vec<OsString>,
+    cwd: Option<&Path>,
+    mut on_line: impl FnMut(&str) + Send,
+    mut cancel: CancelRx,
+) -> Result<String, String> {
+    if is_cancelled(&cancel) {
+        return Err("CANCELLED".into());
+    }
     let mut cmd = Command::new(bin(name));
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -56,31 +73,99 @@ async fn run(name: &str, args: Vec<OsString>, cwd: Option<&Path>, mut on_line: i
 
     let mut out = String::new();
     let mut lines = BufReader::new(stdout).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        let next = match cancel.as_mut() {
+            Some(rx) => {
+                if *rx.borrow() {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err("CANCELLED".into());
+                }
+                let cancel_fut = pin!(async {
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                });
+                let read_fut = pin!(lines.next_line());
+                match select(cancel_fut, read_fut).await {
+                    Either::Left(_) => {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        return Err("CANCELLED".into());
+                    }
+                    Either::Right((line, _)) => line,
+                }
+            }
+            None => lines.next_line().await,
+        };
+        let Ok(Some(line)) = next else { break };
         on_line(&line);
         out.push_str(&line);
         out.push('\n');
     }
+
     let status = child.wait().await.map_err(|e| e.to_string())?;
     let err = errors.await.unwrap_or_default();
     if status.success() {
         return Ok(out);
+    }
+    if is_cancelled(&cancel) {
+        return Err("CANCELLED".into());
     }
     let lines: Vec<&str> = err.trim().lines().collect();
     let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
     Err(if tail.is_empty() { format!("{name} failed ({status})") } else { tail })
 }
 
+async fn run_raw(name: &str, args: Vec<OsString>) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new(bin(name));
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let err_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf).await;
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let mut bytes = Vec::new();
+    stdout.read_to_end(&mut bytes).await.map_err(|e| e.to_string())?;
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    let err = err_task.await.unwrap_or_default();
+    if status.success() {
+        Ok(bytes)
+    } else {
+        let lines: Vec<&str> = err.trim().lines().collect();
+        let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
+        Err(if tail.is_empty() { format!("{name} failed ({status})") } else { tail })
+    }
+}
+
 /// Runs ffmpeg, turning its `-progress` output into 0..1 of `total` seconds.
-async fn run_ffmpeg(mut args: Vec<OsString>, cwd: Option<&Path>, total: f64, on: Progress<'_>) -> Result<(), String> {
+async fn run_ffmpeg(
+    mut args: Vec<OsString>,
+    cwd: Option<&Path>,
+    total: f64,
+    on: Progress<'_>,
+    cancel: CancelRx,
+) -> Result<(), String> {
     let mut full: Vec<OsString> = ["-v", "error", "-nostats", "-progress", "pipe:1"].iter().map(OsString::from).collect();
     full.append(&mut args);
-    run("ffmpeg", full, cwd, |line| {
-        let value = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="));
-        if let Some(us) = value.and_then(|v| v.trim().parse::<f64>().ok()) {
-            on((us / 1e6 / total).clamp(0.0, 1.0));
-        }
-    })
+    run(
+        "ffmpeg",
+        full,
+        cwd,
+        |line| {
+            let value = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="));
+            if let Some(us) = value.and_then(|v| v.trim().parse::<f64>().ok()) {
+                on((us / 1e6 / total.max(0.1)).clamp(0.0, 1.0));
+            }
+        },
+        cancel,
+    )
     .await
     .map(|_| ())
 }
@@ -99,7 +184,7 @@ pub struct Meta {
 pub async fn probe(file: &Path) -> Result<Meta, String> {
     let mut args = Args::new();
     args.add(&["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file);
-    let out = run("ffprobe", args.0, None, |_| {}).await?;
+    let out = run("ffprobe", args.0, None, |_| {}, None).await?;
     let info: serde_json::Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
     let streams = info["streams"].as_array().cloned().unwrap_or_default();
     let video = streams.iter().find(|s| s["codec_type"] == "video");
@@ -128,11 +213,95 @@ pub async fn thumbnail(file: &Path, duration: f64, out: &Path) -> Result<(), Str
         .arg(file)
         .add(&["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-y"])
         .arg(out);
-    run("ffmpeg", args.0, None, |_| {}).await.map(|_| ())
+    run("ffmpeg", args.0, None, |_| {}, None).await.map(|_| ())
+}
+
+/// Renders an 8-frame horizontal filmstrip sprite (1280x90) in one FFmpeg pass.
+pub async fn filmstrip(file: &Path, duration: f64, out: &Path) -> Result<(), String> {
+    let dur = duration.max(0.5);
+    let fps = (8.0 / dur).clamp(0.05, 8.0);
+    let vf = format!(
+        "fps={fps:.4},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=8x1"
+    );
+    let mut args = Args::new();
+    args.add(&["-v", "error", "-i"])
+        .arg(file)
+        .add(&["-frames:v", "1", "-vf", &vf, "-q:v", "5", "-y"])
+        .arg(out);
+    run("ffmpeg", args.0, None, |_| {}, None).await.map(|_| ())
+}
+
+/// Computes normalized perceptual waveform bins [0.02..1.0] from 16-bit mono PCM.
+pub fn pcm_s16le_to_peaks(bytes: &[u8], bins: usize) -> Vec<f32> {
+    let sample_count = bytes.len() / 2;
+    let bins = bins.clamp(16, 400);
+    if sample_count == 0 {
+        return Vec::new();
+    }
+    let mut raw = vec![0.0f64; bins];
+    let mut max_val = 0.0f64;
+    for b in 0..bins {
+        let start = b * sample_count / bins;
+        let end = ((b + 1) * sample_count / bins).max(start + 1).min(sample_count);
+        let mut sum_sq = 0.0f64;
+        let mut peak = 0.0f64;
+        let mut count = 0u64;
+        for idx in start..end {
+            let off = idx * 2;
+            let sample = i16::from_le_bytes([bytes[off], bytes[off + 1]]) as f64 / 32768.0;
+            let abs = sample.abs();
+            if abs > peak {
+                peak = abs;
+            }
+            sum_sq += sample * sample;
+            count += 1;
+        }
+        let rms = (sum_sq / count.max(1) as f64).sqrt();
+        // Blend RMS energy with transient peak so gunshots & speech spikes pop clearly.
+        let blended = 0.62 * rms + 0.38 * peak;
+        if blended > max_val {
+            max_val = blended;
+        }
+        raw[b] = blended;
+    }
+
+    // If the entire track is effectively digital silence (< -66 dBFS), report flat silent bins.
+    if max_val < 0.0005 {
+        return Vec::new();
+    }
+
+    let norm = max_val.max(0.05);
+    raw.into_iter()
+        .map(|v| {
+            let ratio = (v / norm).clamp(0.0, 1.0);
+            // Perceptual gamma compression preserves dynamic range without drowning mid-level dialogue.
+            let curved = if ratio <= 0.002 { 0.02 } else { 0.04 + 0.96 * ratio.powf(0.62) };
+            ((curved * 1000.0).round() / 1000.0) as f32
+        })
+        .collect()
+}
+
+/// Extracts real audio waveform peak bins directly from the media file via FFmpeg PCM pipe.
+/// Returns an empty Vec for silent clips (`audio_tracks == 0` or pure digital silence).
+pub async fn extract_waveform(file: &Path, audio_tracks: u32, bins: usize) -> Result<Vec<f32>, String> {
+    if audio_tracks == 0 {
+        return Ok(Vec::new());
+    }
+    let mut args = Args::new();
+    args.add(&["-v", "error", "-i"]).arg(file);
+    if audio_tracks > 1 {
+        let ins: String = (0..audio_tracks).map(|i| format!("[0:a:{i}]")).collect();
+        args.add(&["-filter_complex", &format!("{ins}amix=inputs={audio_tracks}:normalize=0[a]"), "-map", "[a]"]);
+    } else {
+        args.add(&["-vn"]);
+    }
+    args.add(&["-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]);
+    let pcm = run_raw("ffmpeg", args.0).await?;
+    Ok(pcm_s16le_to_peaks(&pcm, bins))
 }
 
 /// Writes the clip's audio (all tracks mixed) as 16 kHz mono WAV for analysis.
-pub async fn extract_wav(file: &Path, audio_tracks: u32, out: &Path) -> Result<(), String> {
+pub async fn extract_wav(file: &Path, audio_tracks: u32, out: &Path, cancel: CancelRx) -> Result<(), String> {
     let mut args = Args::new();
     args.add(&["-v", "error", "-i"]).arg(file);
     if audio_tracks > 1 {
@@ -142,7 +311,7 @@ pub async fn extract_wav(file: &Path, audio_tracks: u32, out: &Path) -> Result<(
         args.add(&["-vn"]);
     }
     args.add(&["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-y"]).arg(out);
-    run("ffmpeg", args.0, None, |_| {}).await.map(|_| ())
+    run("ffmpeg", args.0, None, |_| {}, cancel).await.map(|_| ())
 }
 
 fn unique_path(dir: &Path, base: &str, label: &str) -> PathBuf {
@@ -205,8 +374,8 @@ fn style_filters(style: &str) -> &'static [&'static str] {
 }
 
 /// drawtext text is embedded in the filter graph, so only keep characters
-/// that need no escaping there.
-fn clean_title(title: &str) -> String {
+/// that need no escaping there. Kept 1:1 in step with renderer/library-state.js.
+pub fn clean_title(title: &str) -> String {
     let kept: String = title.chars().filter(|c| c.is_alphanumeric() || " -_.!?#@&+".contains(*c)).collect();
     kept.trim().chars().take(60).collect()
 }
@@ -262,8 +431,6 @@ fn build_graph(meta: &Meta, dur: f64, out_dur: f64, slow: Option<(f64, f64)>, fx
     let mut g: Vec<String> = Vec::new();
     let n = meta.audio_tracks;
 
-    // Audio base: silence if the clip has none, otherwise every track mixed
-    // (recorders often put the mic on its own track).
     if n == 0 {
         g.push(format!("anullsrc=r=48000:cl=stereo,atrim=end={dur:.3}[a0]"));
     } else {
@@ -298,7 +465,6 @@ fn build_graph(meta: &Meta, dur: f64, out_dur: f64, slow: Option<(f64, f64)>, fx
         a = "[ca]".into();
     }
 
-    // Geometry
     let short = if fx.uniform { 1080 } else { even(1080f64.min(limit_h as f64).min(meta.height as f64)) };
     let (out_w, out_h);
     match fx.format.as_str() {
@@ -399,10 +565,11 @@ fn file_size(p: &Path) -> u64 {
 }
 
 /// Cuts [start, end] out of the source, optionally applying effects.
-/// With no effects it stream-copies when the result already fits the target
-/// (or no target is given); otherwise it re-encodes, to the target size if
-/// one is set.
-pub async fn export_clip(job: ExportJob<'_>, on: Progress<'_>) -> Result<ExportOut, String> {
+/// Supports cooperative cancellation that terminates FFmpeg and deletes partial output.
+pub async fn export_clip(job: ExportJob<'_>, on: Progress<'_>, cancel: CancelRx) -> Result<ExportOut, String> {
+    if is_cancelled(&cancel) {
+        return Err("CANCELLED".into());
+    }
     let fx = job.fx.normalized();
     let meta = job.meta;
     let dur = (job.end - job.start).max(0.1);
@@ -427,7 +594,10 @@ pub async fn export_clip(job: ExportJob<'_>, on: Progress<'_>) -> Result<ExportO
             args.add(&["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]);
         }
         args.add(&["-avoid_negative_ts", "make_zero", "-movflags", "+faststart", "-y"]).arg(&out);
-        run_ffmpeg(args.0, None, dur, on).await?;
+        if let Err(e) = run_ffmpeg(args.0, None, dur, on, cancel).await {
+            let _ = std::fs::remove_file(&out);
+            return Err(e);
+        }
         return Ok(done(false, dur));
     }
 
@@ -439,8 +609,6 @@ pub async fn export_clip(job: ExportJob<'_>, on: Progress<'_>) -> Result<ExportO
     let font = if fx.title.is_empty() { None } else { font_file() };
     let limit_h = enc.as_ref().map(|e| e.height).unwrap_or(meta.height);
     let graph = build_graph(meta, dur, out_dur, slow, &fx, limit_h, fps, font);
-    // drawtext resolves the font relative to the working directory, which
-    // avoids escaping a Windows path inside the filter graph.
     let fonts = font_dir();
     let cwd = font.map(|_| fonts.as_path());
 
@@ -461,15 +629,20 @@ pub async fn export_clip(job: ExportJob<'_>, on: Progress<'_>) -> Result<ExportO
         args.0
     };
 
-    run_ffmpeg(build(enc.as_ref().map(|e| e.video_k)), cwd, out_dur, on).await?;
+    if let Err(e) = run_ffmpeg(build(enc.as_ref().map(|e| e.video_k)), cwd, out_dur, on, cancel.clone()).await {
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
+    }
 
-    // Rate control can overshoot on short clips: one corrective pass.
     if let Some(e) = &enc {
         let size = file_size(&out) as f64;
         if size > target_bytes {
             on(0.0);
             let k = ((e.video_k as f64 * (target_bytes / size) * 0.93).floor() as u32).max(60);
-            run_ffmpeg(build(Some(k)), cwd, out_dur, on).await?;
+            if let Err(err) = run_ffmpeg(build(Some(k)), cwd, out_dur, on, cancel).await {
+                let _ = std::fs::remove_file(&out);
+                return Err(err);
+            }
         }
     }
     Ok(done(true, out_dur))
@@ -486,19 +659,38 @@ pub struct Segment {
 
 /// Renders each segment to matching 60fps files, then joins them without a
 /// second video encode. Music, if any, is laid over the whole reel.
-pub async fn make_reel(segments: &[Segment], fx: &Fx, name: &str, out_dir: &Path, tmp_dir: &Path, on: Progress<'_>) -> Result<ExportOut, String> {
+pub async fn make_reel(
+    segments: &[Segment],
+    fx: &Fx,
+    name: &str,
+    out_dir: &Path,
+    tmp_dir: &Path,
+    on: Progress<'_>,
+    cancel: CancelRx,
+) -> Result<ExportOut, String> {
     let fx = fx.normalized();
     std::fs::create_dir_all(tmp_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-    let result = build_reel(segments, &fx, name, out_dir, tmp_dir, on).await;
+    let result = build_reel(segments, &fx, name, out_dir, tmp_dir, on, cancel).await;
     let _ = std::fs::remove_dir_all(tmp_dir);
     result
 }
 
-async fn build_reel(segments: &[Segment], fx: &Fx, name: &str, out_dir: &Path, tmp_dir: &Path, on: Progress<'_>) -> Result<ExportOut, String> {
+async fn build_reel(
+    segments: &[Segment],
+    fx: &Fx,
+    name: &str,
+    out_dir: &Path,
+    tmp_dir: &Path,
+    on: Progress<'_>,
+    cancel: CancelRx,
+) -> Result<ExportOut, String> {
     let count = segments.len() as f64;
     let mut total = 0.0;
     for (i, seg) in segments.iter().enumerate() {
+        if is_cancelled(&cancel) {
+            return Err("CANCELLED".into());
+        }
         let seg_fx = Fx {
             style: fx.style.clone(),
             format: fx.format.clone(),
@@ -511,8 +703,20 @@ async fn build_reel(segments: &[Segment], fx: &Fx, name: &str, out_dir: &Path, t
         let name = format!("seg{i}.mp4");
         let step = move |p: f64| on((i as f64 + p) / count * 0.94);
         let out = export_clip(
-            ExportJob { src: &seg.src, start: seg.start, end: seg.end, target_mb: 0.0, out_dir: tmp_dir, label: "seg", meta: &seg.meta, src_size: seg.src_size, fx: &seg_fx, out_name: Some(&name) },
+            ExportJob {
+                src: &seg.src,
+                start: seg.start,
+                end: seg.end,
+                target_mb: 0.0,
+                out_dir: tmp_dir,
+                label: "seg",
+                meta: &seg.meta,
+                src_size: seg.src_size,
+                fx: &seg_fx,
+                out_name: Some(&name),
+            },
             &step,
+            cancel.clone(),
         )
         .await?;
         total += out.duration;
@@ -536,7 +740,43 @@ async fn build_reel(segments: &[Segment], fx: &Fx, name: &str, out_dir: &Path, t
         args.add(&["-c", "copy"]);
     }
     args.add(&["-movflags", "+faststart", "-y"]).arg(&out);
-    run_ffmpeg(args.0, Some(tmp_dir), total, &|_| {}).await?;
+    if let Err(e) = run_ffmpeg(args.0, Some(tmp_dir), total, &|_| {}, cancel).await {
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
+    }
     on(1.0);
     Ok(ExportOut { path: out.to_string_lossy().into_owned(), size: file_size(&out), reencoded: true, duration: total })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clean_title, encode_settings, pcm_s16le_to_peaks, slow_window};
+
+    #[test]
+    fn pcm_waveform_distinguishes_silence_from_loud_transients() {
+        let silent = vec![0u8; 4000];
+        assert!(pcm_s16le_to_peaks(&silent, 64).is_empty());
+
+        let mut samples = Vec::with_capacity(6400 * 2);
+        for i in 0..6400usize {
+            let amp = if (3000..3400).contains(&i) { 26000i16 } else { 1800i16 };
+            let val = if i % 2 == 0 { amp } else { -amp };
+            samples.extend_from_slice(&val.to_le_bytes());
+        }
+        let peaks = pcm_s16le_to_peaks(&samples, 32);
+        assert_eq!(peaks.len(), 32);
+        assert!(peaks[15] > peaks[2] * 2.0, "expected loud transient bin > quiet bin");
+        assert!(peaks[15] <= 1.0);
+    }
+
+    #[test]
+    fn title_sanitization_and_slow_window_match_contract() {
+        assert_eq!(clean_title("Ace! #1 it's: (clutch)"), "Ace! #1 its clutch");
+        let w = slow_window(Some(10.0), 2.0, 20.0).unwrap();
+        assert!((w.0 - 7.4).abs() < 1e-6);
+        assert!((w.1 - 8.9).abs() < 1e-6);
+        let enc = encode_settings(10.0, 30.0, 1080);
+        assert!(enc.video_k >= 80);
+        assert!(enc.height <= 1080);
+    }
 }
